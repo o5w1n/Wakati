@@ -1,3 +1,5 @@
+-- REFERENCE COPY of the first migration only. Do not run it by itself: later files in
+-- supabase/migrations/ (notably 20261222000001_lock_down_access.sql) close security holes in it.
 -- Wakati v0 schema — Supabase Postgres with RLS
 -- Multi-institution from day one: any institution self-registers via register_university().
 -- Every table carries university_id; RLS isolates tenants. Academic City is the first tenant.

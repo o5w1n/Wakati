@@ -2,6 +2,7 @@
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge, Field, EmptyState } from "@/components/ui";
 import { inputCls, btnPrimaryCls, btnSecondaryCls } from "@/components/ui";
+import { ActionForm } from "@/components/action-form";
 import { supabaseServer } from "@/lib/supabase-server";
 import { inviteMember, reviewRequest, revokeInvite } from "@/app/actions/members";
 import { createAccessCode, toggleAccessCode, deleteAccessCode } from "@/app/actions/access-codes";
@@ -109,7 +110,7 @@ export default async function Members() {
             account creation.
           </p>
         </div>
-        <form
+        <ActionForm
           action={createAccessCode}
           className="mb-4 grid gap-3 rounded-lg border border-cardline bg-page/40 p-3 sm:grid-cols-4 sm:items-end"
         >
@@ -128,7 +129,7 @@ export default async function Members() {
             <input name="code" placeholder="AUTO" className={`${inputCls} font-mono uppercase`} />
           </Field>
           <button className={btnPrimaryCls}>Generate code</button>
-        </form>
+        </ActionForm>
 
         {accessCodes.length === 0 ? (
           <p className="text-[13px] text-muted">No access codes yet. Generate one for students, lecturers, or HODs.</p>
@@ -242,7 +243,7 @@ export default async function Members() {
       <div className="grid gap-3 lg:grid-cols-3">
         <section className="rounded-xl border border-cardline bg-card p-4">
           <div className="mb-4 text-sm font-medium text-heading">Invite by email</div>
-          <form action={inviteMember} className="space-y-3">
+          <ActionForm action={inviteMember} className="space-y-3">
             <Field label="Email" hint="Must match the institution domain.">
               <input name="email" type="email" required placeholder="person@acity.edu.gh" className={inputCls} />
             </Field>
@@ -255,7 +256,7 @@ export default async function Members() {
               </select>
             </Field>
             <button className={btnPrimaryCls}>Send invite</button>
-          </form>
+          </ActionForm>
           {invs.length > 0 && (
             <div className="mt-4 border-t border-cardline pt-3">
               <div className="mb-2 text-xs font-medium uppercase tracking-wide text-muted">Pending invites</div>
