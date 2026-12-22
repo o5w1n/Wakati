@@ -2,6 +2,7 @@
 
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { errorMessage } from "@/lib/account";
 import { supabaseServer } from "@/lib/supabase-server";
 
 export async function signIn(form: FormData) {
@@ -20,7 +21,7 @@ export async function requestPasswordReset(form: FormData) {
   const { error } = await sb.auth.resetPasswordForEmail(email, {
     redirectTo: `${(await headers()).get("origin") ?? ""}/auth/callback?next=/reset/new`,
   });
-  if (error) return { error: error.message };
+  if (error) return { error: errorMessage(error, "Could not send reset link.") };
   return { sent: true as const };
 }
 

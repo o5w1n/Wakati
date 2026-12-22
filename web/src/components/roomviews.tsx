@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge, Field } from "@/components/ui";
 import { btnPrimaryCls, inputCls } from "@/components/ui";
@@ -8,6 +9,7 @@ import { RoomDay } from "./roomday";
 export interface RoomRow { id: string; code: string; type: string; capacity: number }
 
 export async function RoomViewsLive({ role, active, heading }: { role: "lecturer" | "student"; active: string; heading: string }) {
+  await connection();
   const sb = await supabaseServer();
   const {
     data: { user },

@@ -1,0 +1,181 @@
+{
+  "about": "Example timetables checked by both solver/rules.py and web/src/lib/rules.ts, so the solver, the editor and the publish check cannot drift apart. 'expect' lists [rule, sessions]; 'unplaced' maps session to missing classes. Each case overrides parts of 'base'.",
+  "base": {
+    "grid": [[1, 1], [1, 2], [1, 3], [1, 4], [2, 1], [2, 2], [2, 3], [2, 4]],
+    "rooms": [
+      { "id": "R1", "capacity": 100, "type": "lecture" },
+      { "id": "R2", "capacity": 100, "type": "lecture" },
+      { "id": "LAB", "capacity": 40, "type": "computer_lab" }
+    ],
+    "electives": ["E1", "E2"],
+    "cohorts": { "C1": ["CS-100"], "C2": ["CS-100"], "C3": ["IT-100"] },
+    "students": [],
+    "unavailable": [],
+    "blocked": []
+  },
+  "cases": [
+    {
+      "name": "clean timetable",
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": "x" }, { "id": "b", "courses": ["C2"], "lecturer": "y" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 3, "room": "R1" }],
+      "expect": []
+    },
+    {
+      "name": "H1 lecturer in two places, including a partial overlap",
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": "x" }, { "id": "b", "courses": ["C3"], "lecturer": "x" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 2, "room": "R2" }],
+      "expect": [["H1", ["a", "b"]]]
+    },
+    {
+      "name": "two classes with no lecturer yet do not clash",
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": null }, { "id": "b", "courses": ["C3"], "lecturer": null }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": []
+    },
+    {
+      "name": "H2 room double-booked",
+      "sessions": [{ "id": "a", "courses": ["C1"] }, { "id": "b", "courses": ["C3"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R1" }],
+      "expect": [["H2", ["a", "b"]]]
+    },
+    {
+      "name": "H3 cohort has two core classes",
+      "sessions": [{ "id": "a", "courses": ["C1"] }, { "id": "b", "courses": ["C2"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": [["H3", ["a", "b"]]]
+    },
+    {
+      "name": "H3 through a cross-listed code",
+      "sessions": [{ "id": "a", "courses": ["C3", "C1"] }, { "id": "b", "courses": ["C2"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": [["H3", ["a", "b"]]]
+    },
+    {
+      "name": "H3 elective on top of its own students' core class",
+      "students": [{ "cohort": "CS-100", "courses": ["E1"] }],
+      "sessions": [{ "id": "core", "courses": ["C1"] }, { "id": "el", "courses": ["E1"] }],
+      "placements": [{ "session": "core", "day": 1, "start": 1, "room": "R1" }, { "session": "el", "day": 1, "start": 1, "room": "R2" }],
+      "expect": [["H3", ["core", "el"]]]
+    },
+    {
+      "name": "elective beside another cohort's core class is fine",
+      "students": [{ "cohort": "CS-100", "courses": ["E1"] }],
+      "sessions": [{ "id": "core", "courses": ["C3"] }, { "id": "el", "courses": ["E1"] }],
+      "placements": [{ "session": "core", "day": 1, "start": 1, "room": "R1" }, { "session": "el", "day": 1, "start": 1, "room": "R2" }],
+      "expect": []
+    },
+    {
+      "name": "H4 electives that share a student",
+      "students": [{ "cohort": "CS-100", "courses": ["E1", "E2"] }],
+      "sessions": [{ "id": "a", "courses": ["E1"] }, { "id": "b", "courses": ["E2"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": [["H4", ["a", "b"]]]
+    },
+    {
+      "name": "electives with no shared student run in parallel, even in one cohort",
+      "cohorts": { "E1": ["CS-100"], "E2": ["CS-100"] },
+      "students": [{ "cohort": "CS-100", "courses": ["E1"] }, { "cohort": "CS-100", "courses": ["E2"] }],
+      "sessions": [{ "id": "a", "courses": ["E1"] }, { "id": "b", "courses": ["E2"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": []
+    },
+    {
+      "name": "H5 groups A and B of one course run in parallel",
+      "sessions": [{ "id": "a", "courses": ["C1"], "group": "Group A" }, { "id": "b", "courses": ["C1"], "group": "Group B" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": []
+    },
+    {
+      "name": "H5 the same group cannot be split, and a whole-class session clashes with its groups",
+      "sessions": [{ "id": "a", "courses": ["C1"], "group": "Group A" }, { "id": "a2", "courses": ["C1"], "group": "group a" }, { "id": "all", "courses": ["C1"], "roomType": "any" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "a2", "day": 1, "start": 1, "room": "R2" }, { "session": "all", "day": 1, "start": 2, "room": "LAB" }],
+      "expect": [["H3", ["a", "a2"]], ["H3", ["a", "all"]], ["H3", ["a2", "all"]]]
+    },
+    {
+      "name": "the same group name in unrelated cohorts is not a clash",
+      "sessions": [{ "id": "a", "courses": ["C1"], "group": "Group A" }, { "id": "b", "courses": ["C3"], "group": "Group A" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": []
+    },
+    {
+      "name": "H6 room too small",
+      "sessions": [{ "id": "a", "courses": ["C1"], "expected": 101 }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }],
+      "expect": [["H6", ["a"]]]
+    },
+    {
+      "name": "H7 wrong room type",
+      "sessions": [{ "id": "a", "courses": ["C1"], "roomType": "computer_lab" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }],
+      "expect": [["H7", ["a"]]]
+    },
+    {
+      "name": "H8 lecturer unavailable in the second period",
+      "unavailable": [["x", 1, 2]],
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": "x" }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }],
+      "expect": [["H8", ["a"]]]
+    },
+    {
+      "name": "H9 runs past the end of the day",
+      "sessions": [{ "id": "a", "courses": ["C1"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 4, "room": "R1" }],
+      "expect": [["H9", ["a"]]]
+    },
+    {
+      "name": "H9 a gap in the day breaks a class in two",
+      "grid": [[1, 1], [1, 2], [1, 4]],
+      "sessions": [{ "id": "a", "courses": ["C1"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 2, "room": "R1" }],
+      "expect": [["H9", ["a"]]]
+    },
+    {
+      "name": "H10 too many, and missing classes are reported as unplaced",
+      "sessions": [{ "id": "a", "courses": ["C1"] }, { "id": "b", "courses": ["C3"], "times": 3 }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "a", "day": 2, "start": 1, "room": "R1" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }],
+      "expect": [["H10", ["a"]]],
+      "unplaced": { "b": 2 }
+    },
+    {
+      "name": "two weekly classes of one session cannot overlap each other",
+      "sessions": [{ "id": "a", "courses": ["C1"], "times": 2 }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "a", "day": 1, "start": 2, "room": "R2" }],
+      "expect": [["H3", ["a"]]]
+    },
+    {
+      "name": "H12 blocked everywhere, blocked room and switched-off room",
+      "rooms": [{ "id": "R1", "capacity": 100, "type": "lecture" }, { "id": "OFF", "capacity": 100, "type": "lecture", "active": false }],
+      "blocked": [[1, 2, null], [2, 1, "R1"]],
+      "sessions": [{ "id": "a", "courses": ["C1"] }, { "id": "b", "courses": ["C2"] }, { "id": "c", "courses": ["C3"] }],
+      "placements": [{ "session": "a", "day": 1, "start": 1, "room": "R1" }, { "session": "b", "day": 2, "start": 1, "room": "R1" }, { "session": "c", "day": 2, "start": 3, "room": "OFF" }],
+      "expect": [["H12", ["a"]], ["H12", ["b"]], ["H12", ["c"]]]
+    },
+    {
+      "name": "a clash is allowed when every class in it has a reason",
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": "l1" }, { "id": "b", "courses": ["C3"], "lecturer": "l1" }],
+      "placements": [
+        { "session": "a", "day": 1, "start": 1, "room": "R1", "override": "Joint class" }, { "session": "b", "day": 1, "start": 1, "room": "R2", "override": "Joint class" }
+      ],
+      "expect": [],
+      "overridden": [["H1", ["a", "b"]]]
+    },
+    {
+      "name": "an old reason does not excuse a class moved into the same slot later",
+      "sessions": [{ "id": "a", "courses": ["C1"], "lecturer": "l1" }, { "id": "b", "courses": ["C3"], "lecturer": "l1" }],
+      "placements": [
+        { "session": "a", "day": 1, "start": 1, "room": "R1", "override": "Joint class" }, { "session": "b", "day": 1, "start": 1, "room": "R2" }
+      ],
+      "expect": [["H1", ["a", "b"]]]
+    },
+    {
+      "name": "a logged override allows the clash it was given for, not other people's",
+      "sessions": [{ "id": "a", "courses": ["C1"] }, { "id": "b", "courses": ["C2"] }, { "id": "c", "courses": ["C3"] }, { "id": "d", "courses": ["C3"] }],
+      "placements": [
+        { "session": "a", "day": 1, "start": 1, "room": "R1", "override": "Agreed with the dean" }, { "session": "b", "day": 1, "start": 1, "room": "R2", "override": "Agreed with the dean" },
+        { "session": "c", "day": 2, "start": 1, "room": "R1" }, { "session": "d", "day": 2, "start": 1, "room": "R2" }
+      ],
+      "expect": [["H3", ["c", "d"]]],
+      "overridden": [["H3", ["a", "b"]]]
+    }
+  ]
+}

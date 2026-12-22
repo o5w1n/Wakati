@@ -1,4 +1,4 @@
-﻿import { cn } from "@/lib/cn";
+import { cn } from "@/lib/cn";
 
 const DAY_NAMES = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -82,7 +82,7 @@ export function TimetableGrid({
                       <button
                         type="button"
                         title={reasons?.[s.id]}
-                        onClick={() => onSelect?.(s.id)}
+                        onClick={onSelect && (() => onSelect(s.id))}
                         className={cn(
                           "relative flex h-full w-full flex-col justify-start gap-0.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
                           cellMin,

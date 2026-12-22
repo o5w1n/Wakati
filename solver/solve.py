@@ -1,253 +1,367 @@
-"""Wakati Phase-2 CP-SAT lecture timetabler (hard rules H1-H12 + preferences P1, P7).
-Reads validated CSVs + elective_choices + semester_rules, writes placements JSON + quality score.
-Usage: python -I solver/solve.py imports/templates [--time-limit 60] [--out placements.json]
-Exit 0 = all sessions placed, 2 = partial (conflict report included), 1 = error.
+"""Wakati timetable solver (OR-Tools CP-SAT). Hard rules come from rules.py.
 
-RULE_STATUS (semester_rules.csv, written by the worker from the DB):
-  H1-H12: honored when enabled. H rules are locked ON in the UI; disabling one
-    here is respected (constraint skipped) but surfaces in the notes field.
-  P1 (preferred windows): weight from DB (default 10), applied per lecturer-day.
-  P7 (day edges): weight from DB (default 3 penalty), applied to first/last slot.
-  P2-P6, P8-P9: accepted in semester_rules but NOT YET MODELED — listed in the
-    output's `unmodeled` field so the UI can say so honestly instead of
-    pretending the toggles do something. (Phase 2 follow-up.)
+Two passes: first place as many classes as possible, starting from a quick greedy timetable, then
+improve the preferences P1-P9 without giving up any placed class. Locked classes are fixed and
+everything else is planned around them. Identical rooms are planned as one group and told apart at
+the end, which keeps the model small enough for a whole university.
+
+By hand: python solver/solve.py imports/templates [--time-limit 60] [--out placements.json]
+Exit 0 = everything placed, 2 = some classes left out (with reasons), 1 = nothing could be generated.
 """
-import argparse, csv, json, sys
-from collections import defaultdict
+import argparse, json, sys, time
+from collections import Counter, defaultdict
 from pathlib import Path
-from ortools.sat.python import cp_model
 
-# Fallbacks when semester_rules.csv is absent (CLI use on raw template dirs).
-DEFAULT_PREF_W = {"preferred": 10, "available": 0, "unavailable": -10**9}  # H8 via hard ban
-DEFAULT_P7_EDGE = -3
-# Grid comes from periods.csv (per-institution), never hardcoded.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rules  # noqa: E402
+from ortools.sat.python import cp_model  # noqa: E402
 
-def rows(d, f):
-    p = Path(d) / f
-    if not p.exists(): return []
-    with open(p, newline='', encoding='utf-8-sig') as fh:
-        return list(csv.DictReader(fh))
+DEFAULT_PREFS = {
+    "P1": {"weight": 10}, "P2": {"weight": 8}, "P3": {"weight": 6}, "P4": {"weight": 5}, "P5": {"weight": 5, "limit": 6},
+    "P6": {"weight": 5, "limit": 3}, "P7": {"weight": 3}, "P8": {"weight": 2}, "P9": {"weight": 7}}
+SCALE = 10  # one broken preference costs weight * SCALE, so partial costs stay whole numbers
+
+
+def cliques(nodes, clash):
+    """Cover every clashing pair with groups in which everyone clashes; one constraint per group beats one per pair."""
+    near = {a: {b for b in nodes if b != a and clash(a, b)} for a in nodes}
+    left = {(a, b) for a in nodes for b in near[a] if a < b}
+    out = []
+    while left:
+        a, b = min(left)
+        group, pool = {a, b}, near[a] & near[b]
+        while pool:
+            c = max(sorted(pool), key=lambda n: len(near[n] & pool))
+            group.add(c)
+            pool &= near[c]
+        left -= {(x, y) for x in group for y in group}
+        out.append(sorted(group))
+    return out
+
+
+def solve(problem, time_limit=60, prefs=None, locked=(), previous=()):
+    """Returns {status, score, placed, unplaced} or {fatal: [...]}.
+    locked / previous: [{session, day, start, room}] to keep / to stay close to (P9)."""
+    started = time.monotonic()
+    fatal = rules.precheck(problem)["fatal"]
+    if fatal:
+        return {"fatal": fatal}
+    prefs = {r: p for r, p in (prefs or {}).items() if p.get("weight", 0) > 0}
+    sessions = problem.sessions
+
+    # A lock whose slot has left the grid cannot be honoured; the class is planned again.
+    fixed, dropped = [], []
+    for p in locked:
+        ok = p["session"] in sessions and problem.cover(p["session"], p["day"], p["start"])
+        (fixed if ok else dropped).append({**p, "locked": True})
+    fixed_at = defaultdict(list)
+    for p in fixed:
+        for slot in problem.cover(p["session"], p["day"], p["start"]):
+            fixed_at[slot].append(p)
+    have = Counter(p["session"] for p in fixed)
+    todo = {k: s["times"] - have[k] for k, s in sessions.items() if s["times"] > have[k]}
+    clash = {}
+    for a in todo:
+        for b in sessions:
+            clash[a, b] = problem.student_clash(a, b) or (sessions[a]["lecturer"] and sessions[a]["lecturer"] == sessions[b]["lecturer"])
+
+    # Rooms are interchangeable when they match in type and size and nothing is blocked or locked in them.
+    special = {b[2] for b in problem.blocked} | {p["room"] for p in fixed}
+    groups = defaultdict(list)
+    for r, room in problem.rooms.items():
+        groups[r if r in special else (room["type"], room["capacity"], room.get("active") is not False)].append(r)
+
+    m = cp_model.CpModel()
+    x, y = defaultdict(dict), defaultdict(dict)  # x[k][day, start][room group], y[k][day, start]
+    covers, in_room = defaultdict(list), defaultdict(list)
+    for k in todo:
+        ok_groups = [g for g, rs in groups.items() if not problem.room_problem(k, rs[0])]
+        for day, periods in problem.days.items():
+            for start in periods:
+                cover = problem.cover(k, day, start)
+                if not cover or problem.time_problem(k, cover) or any(clash[k, p["session"]] for c in cover for p in fixed_at[c]):
+                    continue
+                free = [g for g in ok_groups if not any((*c, g) in problem.blocked or any(p["room"] == g for p in fixed_at[c]) for c in cover)]
+                if not free:
+                    continue
+                x[k][day, start] = {g: m.new_bool_var("") for g in free}
+                y[k][day, start] = m.new_bool_var("")
+                m.add(sum(x[k][day, start].values()) == y[k][day, start])
+                for c in cover:
+                    covers[k, c].append(y[k][day, start])
+                    for g, v in x[k][day, start].items():
+                        in_room[c, g].append(v)
+    slots = [(d, p) for d, ps in problem.days.items() for p in ps]
+    missing = {k: m.new_int_var(0, n, "") for k, n in todo.items()}
+    for k, n in todo.items():
+        m.add(sum(y[k].values()) + missing[k] == n)
+        if n > 1:
+            for c in slots:
+                m.add_at_most_one(covers[k, c])
+    for (_, g), vs in in_room.items():
+        if len(vs) > len(groups[g]):
+            m.add(sum(vs) <= len(groups[g]))
+    for group in cliques(sorted(todo), lambda a, b: clash[a, b]):
+        for c in slots:
+            m.add_at_most_one(v for k in group for v in covers[k, c])
+
+    def run(seconds, fix=False):
+        s = cp_model.CpSolver()
+        s.parameters.max_time_in_seconds = max(seconds, 1)
+        s.parameters.num_search_workers = 8
+        s.parameters.random_seed = 1
+        s.parameters.fix_variables_to_their_hinted_value = fix
+        return s, s.solve(m)
+    def left(): return time_limit - (time.monotonic() - started)
+    def pick(s): return {k: {at: g for at, by_group in x[k].items() for g, v in by_group.items() if s.value(v)} for k in todo}
+    def short(): return sum(todo[k] - len(chosen[k]) for k in todo)
+    def hint():
+        m.clear_hints()
+        for k in todo:
+            m.add_hint(missing[k], todo[k] - len(chosen[k]))
+            for at, by_group in x[k].items():
+                m.add_hint(y[k][at], at in chosen[k])
+                for g, v in by_group.items():
+                    m.add_hint(v, chosen[k].get(at) == g)
+
+    solved = (cp_model.OPTIMAL, cp_model.FEASIBLE)
+    chosen = greedy(problem, todo, x, clash, groups)
+    best = True
+    if short():
+        hint()
+        m.minimize(sum(missing.values()))
+        solver, status = run(left() * 0.5 if prefs else left())
+        best = status == cp_model.OPTIMAL
+        if status in solved:  # otherwise time ran out and the greedy timetable still stands
+            chosen = pick(solver)
+    cost = preference_costs(m, problem, prefs, todo, x, y, covers, fixed, previous, groups)
+    if cost:
+        m.add(sum(missing.values()) <= short())
+        m.minimize(sum(cost))
+        hint()
+        # Work out what this timetable costs, so the second pass starts from it instead of from nothing.
+        full, status = run(min(10, left()), fix=True)
+        if status in solved:
+            m.clear_hints()
+            for i in range(len(m.proto.variables)):
+                var = m.get_int_var_from_proto_index(i)
+                m.add_hint(var, full.value(var))
+        solver, status = run(left())
+        best = best and status == cp_model.OPTIMAL
+        if status in solved:
+            chosen = pick(solver)
+
+    lost = {k: todo[k] - len(chosen[k]) for k in todo}
+    placed = fixed + name_rooms(problem, chosen, groups, previous)
+    placed.sort(key=lambda p: (p["day"], p["start"], p["session"], p["room"]))
+    unplaced = [{"session": k, "missing": n, "reason": explain(problem, k, placed)} for k, n in lost.items() if n]
+    needed = sum(s["times"] for s in sessions.values())
+    out = {"status": "OPTIMAL" if best else "FEASIBLE", "score": round(100 * (needed - sum(lost.values())) / needed, 1),
+           "placed": placed, "unplaced": unplaced}
+    if dropped:
+        out["notes"] = "Locks no longer in the time grid were ignored: " + ", ".join(sorted({p["session"] for p in dropped}))
+    return out
+
+
+def greedy(problem, todo, x, clash, groups):
+    """First-fit timetable, hardest classes first. {session: {(day, start): room group}}"""
+    chosen, at, used = {k: {} for k in todo}, defaultdict(set), Counter()
+    for k in sorted(todo, key=lambda k: (sum(len(g) for g in x[k].values()), k)):
+        days = Counter()
+        for day, start in sorted(x[k]):
+            if len(chosen[k]) == todo[k]:
+                break
+            cover = problem.cover(k, day, start)
+            if days[day] and todo[k] <= len(problem.days) or any(clash[k, o] for c in cover for o in at[c]):
+                continue
+            fits = [g for g in x[k][day, start] if all(used[c, g] < len(groups[g]) for c in cover)]
+            if not fits:
+                continue
+            g = min(fits, key=lambda g: problem.rooms[groups[g][0]]["capacity"])
+            chosen[k][day, start] = g
+            days[day] += 1
+            for c in cover:
+                at[c].add(k)
+                used[c, g] += 1
+    return chosen
+
+
+def name_rooms(problem, chosen, groups, previous):
+    """Give each class a real room from its group. Going in start order, a group never runs out: the
+    model already limits how many of its rooms are busy at once."""
+    was = {(p["session"], p["day"], p["start"]): p["room"] for p in previous}
+    placed, busy = [], set()
+    todo = sorted(((d, s, k, g) for k, at in chosen.items() for (d, s), g in at.items()), key=lambda t: (t[0], t[1], was.get((t[2], t[0], t[1])) is None, t[2]))
+    for day, start, k, g in todo:
+        cover = problem.cover(k, day, start)
+        free = [r for r in groups[g] if not any((c, r) in busy for c in cover)]
+        old = was.get((k, day, start))
+        room = old if old in free else free[0]
+        busy |= {(c, room) for c in cover}
+        placed.append({"session": k, "day": day, "start": start, "room": room, "locked": False, "override": None})
+    return placed
+
+
+def preference_costs(m, problem, prefs, todo, x, y, covers, fixed, previous, groups):
+    cost, sessions = [], problem.sessions
+    fixed_cover = defaultdict(int)
+    for p in fixed:
+        for c in problem.cover(p["session"], p["day"], p["start"]):
+            fixed_cover[p["session"], c] += 1
+
+    def on(k, c): return sum(covers[k, c]) + fixed_cover[k, c] if (k, c) in covers or (k, c) in fixed_cover else 0
+    def over(expr, limit, top):
+        v = m.new_int_var(0, top, "")
+        m.add(v >= expr - limit)
+        return v
+    def weight(rule): return prefs[rule]["weight"] * SCALE
+
+    was = {(p["session"], p["day"], p["start"]): p["room"] for p in previous}
+    biggest = max(r["capacity"] for r in problem.rooms.values())
+    for k in todo:
+        s = sessions[k]
+        for (day, start), v in y[k].items():
+            c = 0
+            if "P1" in prefs and s["lecturer"]:
+                liked = sum((s["lecturer"], *slot) in problem.preferred for slot in problem.cover(k, day, start))
+                c -= weight("P1") * liked // s["length"]
+            if "P7" in prefs and (start == problem.days[day][0] or start + s["length"] - 1 == problem.days[day][-1]):
+                c += weight("P7")
+            if "P9" in prefs and (k, day, start) in was:
+                c -= weight("P9") * 2 // 3
+                for g, xv in x[k][day, start].items():
+                    if was[k, day, start] in groups[g]:
+                        cost.append(-weight("P9") // 3 * xv)
+            if c:
+                cost.append(c * v)
+            if "P8" in prefs:
+                for g, xv in x[k][day, start].items():
+                    waste = weight("P8") * (problem.rooms[groups[g][0]]["capacity"] - s["expected"]) // biggest
+                    if waste:
+                        cost.append(waste * xv)
+
+    if "P2" in prefs or "P3" in prefs:
+        by_course = defaultdict(set)
+        for k, s in sessions.items():
+            for course in s["courses"]:
+                by_course[course].add(k)
+        families = {tuple(sorted({b for b in ks if problem.student_clash(a, b)})) for ks in by_course.values() for a in ks}
+        starts = defaultdict(list)
+        for k in todo:
+            for at, v in y[k].items():
+                starts[k].append((at, v))
+        for p in fixed:
+            starts[p["session"]].append(((p["day"], p["start"]), 1))
+        if "P2" in prefs:
+            for ks in sorted(families):
+                n = sum(sessions[k]["times"] for k in ks)
+                for day in problem.days if n > 1 else ():
+                    cost.append(weight("P2") * over(sum(v for k in ks for (d, _), v in starts[k] if d == day), 1, n))
+        if "P3" in prefs:
+            pairs = {(t, p) for ks in families for t in ks for p in ks
+                     if sessions[t]["component"] == "theory" and sessions[p]["component"] == "practical" and sessions[t]["times"] == sessions[p]["times"] == 1}
+            for t, p in sorted(pairs):
+                late = m.new_bool_var("")
+                when = lambda k: sum((d * 100 + q) * v for (d, q), v in starts[k])  # noqa: E731
+                m.add(when(t) <= when(p) + 1000 * late)
+                cost.append(weight("P3") * late)
+
+    if "P4" in prefs or "P5" in prefs:
+        by_cohort = defaultdict(list)
+        for k in sessions:
+            for c in problem.cohorts[k]:
+                by_cohort[c].append(k)
+        for _, ks in sorted(by_cohort.items()):
+            for day, periods in problem.days.items():
+                busy = []
+                for p in periods:
+                    here = [on(k, (day, p)) for k in ks]
+                    b = m.new_bool_var("")
+                    for h in here:
+                        if not isinstance(h, int) or h:
+                            m.add(b >= h)
+                    m.add(b <= sum(here))
+                    busy.append(b)
+                if "P5" in prefs:
+                    limit = prefs["P5"].get("limit") or 6
+                    if len(periods) > limit:
+                        cost.append(weight("P5") * over(sum(busy), limit, len(periods)))
+                if "P4" in prefs and len(periods) > 3:
+                    before, after, idle = {}, {}, {}
+                    n = len(periods)
+                    for i in range(n):
+                        before[i], after[i], idle[i] = (m.new_bool_var("") for _ in range(3))
+                    for i in range(1, n):
+                        m.add(before[i] >= before[i - 1]); m.add(before[i] >= busy[i - 1])
+                        m.add(after[i - 1] >= after[i]); m.add(after[i - 1] >= busy[i])
+                    for i in range(n):
+                        m.add(idle[i] >= before[i] + after[i] - busy[i] - 1)
+                    for i in range(n - 1):  # one free period is a break; two in a row is a gap
+                        cost.append(weight("P4") * over(idle[i] + idle[i + 1], 1, 1))
+
+    if "P6" in prefs:
+        limit = prefs["P6"].get("limit") or 3
+        by_lecturer = defaultdict(list)
+        for k, s in sessions.items():
+            if s["lecturer"]:
+                by_lecturer[s["lecturer"]].append(k)
+        for _, ks in sorted(by_lecturer.items()):
+            for day, periods in problem.days.items():
+                for i in range(len(periods) - limit):
+                    window = periods[i:i + limit + 1]
+                    if window[-1] - window[0] == limit:
+                        cost.append(weight("P6") * over(sum(on(k, (day, p)) for k in ks for p in window), limit, len(ks) * (limit + 1)))
+    return cost
+
+
+def explain(problem, k, placed):
+    """Why a class was left out: what stands in the way at each time it could have started."""
+    s = problem.sessions[k]
+    short = rules.room_shortage(problem, k)
+    if short:
+        return short[0].upper() + short[1:]
+    at = defaultdict(list)
+    for p in placed:
+        for c in problem.cover(p["session"], p["day"], p["start"]) or ():
+            at[c].append(p)
+    why, total = Counter(), 0
+    lecturer = s["lecturerName"] or s["lecturer"]
+    for day, periods in problem.days.items():
+        for start in periods:
+            cover = problem.cover(k, day, start)
+            if not cover:
+                continue
+            total += 1
+            bad = problem.time_problem(k, cover)
+            others = [p for c in cover for p in at[c]]
+            if bad:
+                why["the period is blocked" if bad[0] == "H12" else f"{lecturer} is unavailable"] += 1
+            elif s["lecturer"] and any(problem.sessions[p["session"]]["lecturer"] == s["lecturer"] for p in others):
+                why[f"{lecturer} is teaching another class"] += 1
+            elif any(problem.student_clash(k, p["session"]) for p in others):
+                why["its students have another class"] += 1
+            else:
+                why["no suitable room is free"] += 1
+    if not total:
+        return f"It needs {s['length']} periods in a row, longer than any stretch in the time grid."
+    parts = "; ".join(f"{reason} ({n})" for reason, n in why.most_common())
+    return f"None of its {total} possible start times worked: {parts}."
+
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("dir"); ap.add_argument("--time-limit", type=int, default=60)
+    ap.add_argument("dir")
+    ap.add_argument("--time-limit", type=int, default=60)
     ap.add_argument("--out", default="placements.json")
     a = ap.parse_args()
-
-    rooms = rows(a.dir, "rooms.csv")
-    sessions = rows(a.dir, "sessions.csv")
-    scourses = rows(a.dir, "session_courses.csv")
-    avail_list = rows(a.dir, "lecturer_availability.csv")
-    blocked = rows(a.dir, "blocked_slots.csv")
-    cohort_courses = rows(a.dir, "cohort_courses.csv") if (Path(a.dir)/"cohort_courses.csv").exists() else []
-    echoices = rows(a.dir, "elective_choices.csv")
-    grid_rows = rows(a.dir, "periods.csv")
-    # semester_rules.csv (worker-written from DB). Absent on raw CLI dirs -> defaults.
-    rule_rows = rows(a.dir, "semester_rules.csv")
-    rules = {r["rule_id"]: r for r in rule_rows} if rule_rows else {}
-    def enabled(rid, default=True):
-        r = rules.get(rid)
-        return str(r.get("enabled", "")).lower() in ("true", "1", "yes") if r else default
-    def weight(rid, default):
-        try: return int(float((rules.get(rid) or {}).get("weight", default)))
-        except (TypeError, ValueError): return default
-    disabled_hard = sorted(r for r in rules if r.startswith("H") and not enabled(r))
-    PREF_W = {"preferred": weight("P1", 10), "available": 0, "unavailable": -10**9}
-    EDGE_W = -abs(weight("P7", 3))
-    UNMODELED = sorted(r for r in (rules or {"P2": 1, "P3": 1, "P4": 1, "P5": 1, "P6": 1, "P8": 1, "P9": 1})
-                        if r in ("P2", "P3", "P4", "P5", "P6", "P8", "P9") and enabled(r))
-    if not grid_rows:
-        print(json.dumps({"fatal": ["periods.csv is empty — define your grid first"]})); return 1
-    per_day = defaultdict(list)  # day -> sorted period indexes
-    for r in grid_rows:
-        per_day[int(r["day_of_week"])].append(int(r["period_index"]))
-    for d in per_day: per_day[d].sort()
-    DAYS = sorted(per_day)
-    last_period = {d: per_day[d][-1] for d in DAYS}  # P7 edge = last slot of each day
-
-    room_by_code = {r["code"]: r for r in rooms}
-    sess_by_key = {s["session_key"]: s for s in sessions}
-    # session -> courses; course -> cohort keys (programme, level)
-    sess_courses = defaultdict(set)
-    for r in scourses: sess_courses[r["session_key"]].add(r["course_code"])
-    course_cohorts = defaultdict(set)
-    for r in cohort_courses:
-        course_cohorts[r["course_code"]].add((r["programme_code"], r["level"]))
-    # elective overlap: pair -> shared count (H4)
-    by_student = defaultdict(set)
-    for r in echoices: by_student[r["student_index"]].add(r["course_code"])
-    overlap = defaultdict(int)
-    for taken in by_student.values():
-        taken = sorted(taken)
-        for i in range(len(taken)):
-            for j in range(i+1, len(taken)):
-                overlap[(taken[i], taken[j])] += 1
-    def shares_students(ca, cb):
-        if ca == cb: return True
-        return overlap.get(tuple(sorted((ca, cb))), 0) > 0
-    # session -> cohort keys via its courses (core only; electives share via students not cohort)
-    sess_cohorts = {}
-    for k in sess_by_key:
-        cs = set()
-        for c in sess_courses.get(k, set()):
-            cs |= course_cohorts.get(c, set())
-        sess_cohorts[k] = cs
-    # unavailability / blocks
-    unav = set()
-    pref = {}
-    for r in avail_list:
-        key = (r["lecturer_email"], int(r["day_of_week"]), int(r["period_index"]))
-        if r["status"] == "unavailable": unav.add(key)
-        else: pref[(r["lecturer_email"], int(r["day_of_week"]))] = PREF_W.get(r["status"], 0)
-    blocked_room = set()  # (day, period, room_code or None=all)
-    for r in blocked:
-        blocked_room.add((int(r["day_of_week"]), int(r["period_index"]), r.get("room_code") or None))
-
-    m = cp_model.CpModel()
-    keys = list(sess_by_key)
-    # candidate starts: consecutive period_indexes within the same day (H9)
-    cands = {}
-    for k in keys:
-        L = int(sess_by_key[k]["length_periods"])
-        c = []
-        for d in DAYS:
-            slots = per_day[d]
-            for i in range(len(slots) - L + 1):
-                if slots[i+L-1] - slots[i] == L - 1:  # consecutive indexes
-                    c.append((d, slots[i]))
-        cands[k] = c
-    x = {}   # (k,d,s,room) -> Bool
-    u = {}   # unplaced flag per session (penalised heavily; enables conflict report)
-    for k in keys:
-        L = int(sess_by_key[k]["length_periods"])
-        need = int(sess_by_key[k]["expected_students"] or 0)
-        rt = sess_by_key[k]["required_room_type"]
-        em = sess_by_key[k]["lecturer_email"].strip()
-        for (d, s) in cands[k]:
-            for code, r in room_by_code.items():
-                if enabled("H7") and rt != "any" and r["type"] != rt: continue  # H7
-                if enabled("H6") and int(r["capacity"]) < need: continue  # H6 pre-filter
-                if enabled("H12") and any((d, p, code) in blocked_room or (d, p, None) in blocked_room
-                       for p in range(s, s+L)): continue  # H12
-                if enabled("H8") and em and any((em, d, p) in unav for p in range(s, s+L)): continue  # H8 pre-filter
-                x[(k, d, s, code)] = m.NewBoolVar(f"x_{k}_{d}_{s}_{code}")
-        u[k] = m.NewBoolVar(f"unplaced_{k}")
-        if enabled("H10"):
-            m.Add(sum(x[v] for v in x if v[0] == k) + u[k] == int(sess_by_key[k]["times_per_week"]))  # H10 (+ partial)
-        else:
-            m.Add(sum(x[v] for v in x if v[0] == k) + u[k] <= int(sess_by_key[k]["times_per_week"]))
-    # H11 locked sessions: none arrive pre-pinned in csv v0; locks are editor-side.
-    # H5 groups: same course, different groups may run in parallel -> no constraint (allowed).
-    if enabled("H11") and False:  # placeholder: worker passes locked placements here in future
-        pass
-    # session occupies full length: expand to (k,d,p) occupancy via starts
-    def covers(k, d, p):
-        L = int(sess_by_key[k]["length_periods"])
-        return [v for v in x if v[0]==k and v[1]==d and v[2]<=p<v[2]+L]
-    # H2 room, H1 lecturer, H3 cohort, H4 electives, H5 groups.
-    # Each block skipped when its rule is disabled in semester_rules.
-    h1_on, h2_on, h3_on, h4_on, h5_on = (enabled(f"H{i}") for i in (1, 2, 3, 4, 5))
-    # determine elective sessions: all its courses elective (courses.csv lookup, once)
-    courses = {r["code"]: r.get("is_elective","").lower() in ("true","1","yes") for r in rows(a.dir, "courses.csv")}
-    sess_elective = {k: bool(sess_courses.get(k)) and all(courses.get(c, False) for c in sess_courses[k]) for k in keys}
-    for d in DAYS:
-        for p in per_day[d]:
-            if h2_on:
-                for code in room_by_code:
-                    m.Add(sum(v2 for v in x if v[1]==d and v[3]==code and v[2]<=p<v[2]+int(sess_by_key[v[0]]["length_periods"]) for v2 in [x[v]]) <= 1)  # H2
-            if h1_on:
-                # H1
-                by_lec = defaultdict(list)
-                for v, var in x.items():
-                    k = v[0]; em = sess_by_key[k]["lecturer_email"].strip()
-                    if em and v[1]==d and v[2]<=p<v[2]+int(sess_by_key[k]["length_periods"]):
-                        by_lec[em].append(var)
-                for em, vs in by_lec.items(): m.Add(sum(vs) <= 1)
-            if h3_on:
-                # H3 cohort (core): sessions sharing a cohort key clash. Elective-only sessions skip H3 (H4 instead).
-                by_coh = defaultdict(list)
-                for v, var in x.items():
-                    k = v[0]
-                    if sess_elective[k]: continue
-                    if v[1]==d and v[2]<=p<v[2]+int(sess_by_key[k]["length_periods"]):
-                        for ck in sess_cohorts.get(k, ()): by_coh[ck].append((k, var))
-                for ck, lst in by_coh.items():
-                    # v0: electives listed in cohort_courses DO clash with that cohort's core.
-                    m.Add(sum(v for _, v in lst) <= 1)
-            if h4_on:
-                # H4 elective-elective: pairs sharing students never overlap
-                elec_here = [(v[0], var) for v, var in x.items()
-                             if v[1]==d and v[2]<=p<v[2]+int(sess_by_key[v[0]]["length_periods"]) and sess_elective[v[0]]]
-                for i in range(len(elec_here)):
-                    for j in range(i+1, len(elec_here)):
-                        ka, va = elec_here[i]; kb, vb = elec_here[j]
-                        ca = next(iter(sess_courses.get(ka, [])), ka); cb = next(iter(sess_courses.get(kb, [])), kb)
-                        # multi-course sessions: clash if ANY pair shares students
-                        clash = any(shares_students(x1, x2) for x1 in sess_courses.get(ka, [ca]) for x2 in sess_courses.get(kb, [cb]))
-                        if clash: m.Add(va + vb <= 1)
-            if h5_on:
-                # H5 groups: different courses same group label -> conservative clash
-                # (same course groups parallel OK).
-                by_grp = defaultdict(list)
-                for v, var in x.items():
-                    k = v[0]; g = (sess_by_key[k].get("group_label") or "").strip()
-                    if g and v[1]==d and v[2]<=p<v[2]+int(sess_by_key[k]["length_periods"]):
-                        by_grp[g].append((k, var))
-                # only clash if they share a course (same course groups parallel OK)
-                for g, lst in by_grp.items():
-                    for i in range(len(lst)):
-                        for j in range(i+1, len(lst)):
-                            if sess_courses.get(lst[i][0], set()) & sess_courses.get(lst[j][0], set()):
-                                continue
-                            m.Add(lst[i][1] + lst[j][1] <= 1)
-    # Objective: place everything (big penalty per unplaced) + P1 preferred days, P7 avoid day edges
-    obj = []
-    for v, var in x.items():
-        k, d, s = v[0], v[1], v[2]
-        em = sess_by_key[k]["lecturer_email"].strip()
-        w = pref.get((em, d), 0) if enabled("P1", True) else 0
-        L = int(sess_by_key[k]["length_periods"])
-        edge = EDGE_W if (enabled("P7", True) and (s == per_day[d][0] or s + L - 1 == per_day[d][-1])) else 0
-        obj.append(var * (w + edge))
-    for k in keys:
-        obj.append(u[k] * -10000)
-    m.Maximize(sum(obj))
-    solver = cp_model.CpSolver()
-    solver.parameters.max_time_in_seconds = a.time_limit
-    solver.parameters.num_search_workers = 8
-    st = solver.Solve(m)
-    placed, unplaced = [], []
-    if st in (cp_model.OPTIMAL, cp_model.FEASIBLE):
-        for v, var in x.items():
-            if solver.Value(var):
-                placed.append({"session_key": v[0], "day": v[1], "start_period": v[2], "room": v[3]})
-        for k in keys:
-            if solver.Value(u[k]):
-                unplaced.append({"session_key": k, "reason": diagnose(k, sess_by_key, room_by_code, unav, blocked_room, overlap, sess_courses, DAYS, per_day)})
-    score = round(100 * (len(placed) / max(len(keys), 1)), 1)
-    notes = []
-    if disabled_hard: notes.append(f"hard rules disabled: {', '.join(disabled_hard)} — output may contain clashes")
-    if UNMODELED: notes.append(f"preferences not yet modeled (toggles accepted, no effect): {', '.join(UNMODELED)}")
-    out = {"status": solver.StatusName(st), "score": score,
-           "placed": sorted(placed, key=lambda r: (r["day"], r["start_period"])),
-           "unplaced": unplaced}
-    if notes: out["notes"] = "; ".join(notes)
-    if UNMODELED: out["unmodeled"] = UNMODELED
-    Path(a.out).write_text(json.dumps(out, indent=2))
+    out = solve(rules.from_csv(a.dir), a.time_limit, DEFAULT_PREFS)
+    if "fatal" in out:
+        print(json.dumps(out, indent=2)); return 1
+    Path(a.out).write_text(json.dumps(out, indent=2), encoding="utf-8")
     print(json.dumps({k: v for k, v in out.items() if k != "placed"}, indent=2))
-    print(f"placed {len(placed)}/{len(keys)} -> {a.out}")
-    return 0 if not unplaced else 2
+    print(f"placed {len(out['placed'])} classes -> {a.out}")
+    return 2 if out["unplaced"] else 0
 
-def diagnose(k, sess, rooms, unav, blocked, overlap, sess_courses, grid_days=None, grid_slots=None):
-    s = sess[k]; L = int(s["length_periods"]); need = int(s["expected_students"] or 0)
-    rt = s["required_room_type"]; em = s["lecturer_email"].strip()
-    big = max((int(r["capacity"]) for r in rooms.values() if rt in ("any", r["type"]) or rt=="any"), default=0)
-    if need > big: return f"no {rt} room seats {need} (largest holds {big})"
-    if em and grid_days is not None:
-        free = sum(1 for d in grid_days for p in grid_slots[d] if (em, d, p) not in unav)
-        if int(s["length_periods"])*int(s["times_per_week"]) > free:
-            return f"{em} has only {free} free periods in your grid but needs {int(s['length_periods'])*int(s['times_per_week'])}"
-    return "no clash-free block found with current rooms/availability — loosen constraints or add rooms"
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,4 +1,5 @@
-﻿import { Shell } from "@/components/shell";
+import { connection } from "next/server";
+import { Shell } from "@/components/shell";
 import { PageHeader, Field } from "@/components/ui";
 import { inputCls, btnPrimaryCls } from "@/components/ui";
 import { supabaseServer } from "@/lib/supabase-server";
@@ -13,6 +14,7 @@ export async function ProfileSettingsLive({
   active: string;
   path: string;
 }) {
+  await connection();
   const sb = await supabaseServer();
   const {
     data: { user },

@@ -2,8 +2,16 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 /** Supabase errors are not always Error instances, so read the message defensively. */
 export function errorMessage(e: unknown, fallback: string): string {
-  if (typeof e === "object" && e !== null && "message" in e && typeof e.message === "string" && e.message) {
-    return e.message;
+  if (typeof e === "object" && e !== null) {
+    const code = "code" in e && typeof e.code === "string" ? e.code : "";
+    const message = "message" in e && typeof e.message === "string" ? e.message : "";
+    if (code === "over_email_send_rate_limit" || /email rate limit exceeded/i.test(message)) {
+      return "Too many emails were sent recently. Try again in about an hour.";
+    }
+    if (code === "email_address_not_authorized") {
+      return "We can’t send email to that address yet. Ask your Registry for help.";
+    }
+    if (message) return message;
   }
   return fallback;
 }

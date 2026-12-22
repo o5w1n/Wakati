@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { RULE_INFO } from "@/lib/rules";
 import { supabaseServer } from "@/lib/supabase-server";
 
 export async function createSemester(form: FormData) {
@@ -58,22 +59,13 @@ export async function setSemesterStatus(semesterId: string, status: string) {
   revalidatePath("/registry/generate");
 }
 
-const RULE_NAMES: Record<string, string> = {
-  H1: "Lecturer clash", H2: "Room clash", H3: "Cohort clash", H4: "Elective overlap",
-  H5: "Session hours", H6: "Room capacity", H7: "Room type", H8: "Lecturer availability",
-  H9: "Consecutive periods", H10: "Sessions per week", H11: "Level grouping", H12: "Blocked slots",
-  P1: "Preferred windows", P2: "Morning preference", P3: "Spread across week",
-  P4: "Room stability", P5: "Max periods per day", P6: "Max consecutive blocks",
-  P7: "Free day", P8: "Back-to-back", P9: "Department clustering",
-};
-
 export async function setRuleEnabled(semesterId: string, ruleId: string, enabled: boolean): Promise<void> {
   const sb = await supabaseServer();
   const {
     data: { user },
   } = await sb.auth.getUser();
   if (!user) return;
-  if (!RULE_NAMES[ruleId]) return;
+  if (!RULE_INFO[ruleId]) return;
   if (ruleId.startsWith("H") && !enabled) return; // hard rules stay on
   await sb.from("semester_rules").update({ enabled }).eq("semester_id", semesterId).eq("rule_id", ruleId);
   revalidatePath("/registry/settings");

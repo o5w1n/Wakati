@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { supabaseServer } from "@/lib/supabase-server";
 
-export async function queueSolveJob(semesterId: string) {
+export async function queueSolveJob(semesterId: string): Promise<{ error?: string }> {
   const sb = await supabaseServer();
   const {
     data: { user },
@@ -13,13 +13,16 @@ export async function queueSolveJob(semesterId: string) {
   const uni = (me as { university_id: string } | null)?.university_id;
   if (!uni) return { error: "No institution linked." };
 
+  const { data: waiting } = await sb.from("solve_jobs").select("id").eq("semester_id", semesterId).in("status", ["queued", "running"]).limit(1);
+  if ((waiting ?? []).length > 0) return { error: "A run is already in progress for this semester." };
+
   // snapshot: counts the solver worker reads
   const [sessions, rooms, periods] = await Promise.all([
     sb.from("sessions").select("id", { count: "exact", head: true }).eq("semester_id", semesterId),
     sb.from("rooms").select("id", { count: "exact", head: true }).eq("university_id", uni),
     sb.from("periods").select("id", { count: "exact", head: true }).eq("semester_id", semesterId),
   ]);
-  const { data: job, error } = await sb
+  const { error } = await sb
     .from("solve_jobs")
     .insert({
       university_id: uni,
@@ -32,11 +35,10 @@ export async function queueSolveJob(semesterId: string) {
         period_count: periods.count ?? 0,
       },
       created_by: user.id,
-    })
-    .select("id")
-    .single();
+    });
   if (error) return { error: error.message };
-  await sb.from("semesters").update({ status: "solving" }).eq("id", semesterId);
+  // Students only see published semesters, so a live timetable must not be hidden while a new draft is made.
+  await sb.from("semesters").update({ status: "solving" }).eq("id", semesterId).neq("status", "published");
   revalidatePath("/registry/generate");
-  return { jobId: (job as { id: string }).id };
+  return {};
 }

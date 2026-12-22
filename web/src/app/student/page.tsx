@@ -69,7 +69,7 @@ export default async function StudentHome() {
         if (sessIds.length > 0) {
           const { data: pl } = await sb
             .from("placements")
-            .select("day_of_week,start_period,session_id,rooms(code),periods:periods!inner(start_time,end_time),sessions(length_periods)")
+            .select("day_of_week,start_period,session_id,rooms(code)")
             .eq("version_id", ver.id)
             .in("session_id", sessIds)
             .order("day_of_week")
