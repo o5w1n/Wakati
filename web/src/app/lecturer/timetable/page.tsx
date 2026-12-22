@@ -66,20 +66,23 @@ export default async function LecturerTimetable() {
   if (sessIds.length > 0) {
     const { data: pl } = await sb
       .from("placements")
-      .select("day_of_week,start_period,session_id,sessions(length_periods),rooms(code),session_courses:session_courses!inner(courses(code,title))")
+      .select("day_of_week,start_period,session_id,sessions(length_periods,session_courses(courses(code,title))),rooms(code)")
       .eq("version_id", ver.id)
       .in("session_id", sessIds);
     const first = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
+    type Sess = {
+      length_periods: number;
+      session_courses: { courses: { code: string; title: string } | { code: string; title: string }[] | null }[];
+    };
     for (const p of ((pl ?? []) as unknown as {
       day_of_week: number; start_period: number; session_id: string;
-      sessions: { length_periods: number } | { length_periods: number }[] | null;
+      sessions: Sess | Sess[] | null;
       rooms: { code: string } | { code: string }[] | null;
-      session_courses: { courses: { code: string; title: string } | { code: string; title: string }[] | null }[];
     }[])) {
       const s = first(p.sessions);
       const room = first(p.rooms);
-      const codes = p.session_courses.map((r) => { const c = first(r.courses); return c?.code; }).filter(Boolean) as string[];
-      const titles = p.session_courses.map((r) => { const c = first(r.courses); return c?.title; }).filter(Boolean) as string[];
+      const codes = (s?.session_courses ?? []).map((r) => { const c = first(r.courses); return c?.code; }).filter(Boolean) as string[];
+      const titles = (s?.session_courses ?? []).map((r) => { const c = first(r.courses); return c?.title; }).filter(Boolean) as string[];
       const gd = gridDays.find((g) => g.day === p.day_of_week);
       if (!gd) continue;
       const len = s?.length_periods ?? 1;

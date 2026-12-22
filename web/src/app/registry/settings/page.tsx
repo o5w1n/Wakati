@@ -1,8 +1,9 @@
-﻿import { connection } from "next/server";
+import { connection } from "next/server";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { inputCls, btnPrimaryCls } from "@/components/ui";
 import { ActionForm } from "@/components/action-form";
+import { RULE_INFO } from "@/lib/rules";
 import { supabaseServer } from "@/lib/supabase-server";
 import { createSemester, setSemesterStatus, setRuleEnabled, setRuleWeight } from "@/app/actions/semesters";
 
@@ -10,29 +11,7 @@ export const instant = false;
 
 const DAY_NAMES = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-const RULE_NAMES: Record<string, string> = {
-  H1: "Lecturer clash",
-  H2: "Room clash",
-  H3: "Cohort clash",
-  H4: "Elective overlap",
-  H5: "Session hours",
-  H6: "Room capacity",
-  H7: "Room type",
-  H8: "Lecturer availability",
-  H9: "Consecutive periods",
-  H10: "Sessions per week",
-  H11: "Level grouping",
-  H12: "Blocked slots",
-  P1: "Preferred windows",
-  P2: "Morning preference",
-  P3: "Spread across week",
-  P4: "Room stability",
-  P5: "Max periods per day",
-  P6: "Max consecutive blocks",
-  P7: "Free day",
-  P8: "Back-to-back",
-  P9: "Department clustering",
-};
+const RULE_ORDER = Object.keys(RULE_INFO);
 
 const NEXT_STATUS: Record<string, { to: string; label: string } | null> = {
   setup: { to: "availability", label: "→ availability" },
@@ -53,9 +32,11 @@ export default async function RegistrySettings() {
   const sems = (semesters ?? []) as { id: string; name: string; status: string; teaching_days: number[] }[];
   const active = sems[0];
   const { data: rules } = active
-    ? await sb.from("semester_rules").select("rule_id,enabled,weight").eq("semester_id", active.id).order("rule_id")
+    ? await sb.from("semester_rules").select("rule_id,enabled,weight,params").eq("semester_id", active.id)
     : { data: null };
-  const ruleList = (rules ?? []) as { rule_id: string; enabled: boolean; weight: number }[];
+  const ruleList = ((rules ?? []) as { rule_id: string; enabled: boolean; weight: number; params: Record<string, number> | null }[])
+    .filter((r) => RULE_INFO[r.rule_id])
+    .sort((a, b) => RULE_ORDER.indexOf(a.rule_id) - RULE_ORDER.indexOf(b.rule_id));
 
   return (
     <Shell role="registry" active="/registry/settings">
@@ -122,7 +103,7 @@ export default async function RegistrySettings() {
           <section className="rounded-xl border border-cardline bg-card p-4">
             <div className="mb-1 text-sm font-medium text-heading">Solver rules — {active.name}</div>
             <p className="mb-3 text-xs text-muted">
-              Hard rules stay on and block publish. Preference weights tune the solver.
+              Rules marked H are never broken. Preferences are followed where possible; a higher weight matters more.
             </p>
             <div className="space-y-2 text-[13px]">
               {ruleList.map((r) => {
@@ -141,7 +122,12 @@ export default async function RegistrySettings() {
                   >
                     <span>
                       <span className="font-mono text-xs text-muted">{r.rule_id}</span>{" "}
-                      <span className="ml-1 font-medium text-heading">{RULE_NAMES[r.rule_id] ?? r.rule_id}</span>
+                      <span className="ml-1 font-medium text-heading">{RULE_INFO[r.rule_id].name}</span>
+                      <span className="block text-xs text-muted">
+                        {RULE_INFO[r.rule_id].about}
+                        {r.params?.max_periods_per_day ? ` Limit: ${r.params.max_periods_per_day}.` : ""}
+                        {r.params?.max_consecutive ? ` Limit: ${r.params.max_consecutive}.` : ""}
+                      </span>
                     </span>
                     {r.rule_id.startsWith("H") ? (
                       <span className="text-xs text-muted">always on</span>

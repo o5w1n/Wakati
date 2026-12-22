@@ -1,8 +1,9 @@
-﻿import { connection } from "next/server";
+import { connection } from "next/server";
 import Link from "next/link";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { btnPrimaryCls, btnSecondaryCls } from "@/components/ui";
+import { ActionForm } from "@/components/action-form";
 import { supabaseServer } from "@/lib/supabase-server";
 import { setVersionStatus, publishVersion } from "@/app/actions/publish";
 
@@ -46,16 +47,12 @@ export default async function Publish() {
     "use server";
     if (current) await setVersionStatus(current.id, "draft");
   }
-  async function publish() {
-    "use server";
-    if (current && active) await publishVersion(current.id, active.id);
-  }
 
   return (
     <Shell role="registry" active="/registry/publish">
       <PageHeader
         title="Review & Publish"
-        sub={`${active.name}${current ? ` · ${current.status} · score ${current.quality_score ?? "—"}` : ""}`}
+        sub={`${active.name}${current ? ` · ${current.status} · ${current.quality_score ?? "—"}% placed` : ""}`}
         actions={
           current?.status === "draft" ? (
             <form action={submitForReview}>
@@ -69,9 +66,6 @@ export default async function Publish() {
               <Link href="/registry/editor" className={btnSecondaryCls}>
                 Open in editor
               </Link>
-              <form action={publish}>
-                <button className={btnPrimaryCls}>Publish</button>
-              </form>
             </>
           ) : undefined
         }
@@ -102,6 +96,22 @@ export default async function Publish() {
         })}
       </ol>
 
+      {current?.status === "review" && (
+        <section className="mb-4 rounded-xl border border-cardline bg-card p-4">
+          <h2 className="text-sm font-medium text-heading">Publish this version</h2>
+          <p className="mt-0.5 text-[13px] text-body">
+            It is checked for clashes first. Once published, lecturers and students can see it.
+          </p>
+          <ActionForm action={publishVersion.bind(null, current.id, active.id)} className="mt-3 space-y-3">
+            <label className="flex items-center gap-2 text-[13px] text-heading">
+              <input type="checkbox" name="accept_unplaced" className="h-4 w-4 accent-primary" />
+              Publish even if some classes are not on the timetable
+            </label>
+            <button className={btnPrimaryCls}>Publish</button>
+          </ActionForm>
+        </section>
+      )}
+
       {current?.status === "published" && (
         <div className="mb-4 border border-cardline border-l-4 border-l-primary bg-card p-4 text-[13px]">
           <span className="font-medium">Published.</span> Lecturers and students can now see their personal timetables.
@@ -123,7 +133,7 @@ export default async function Publish() {
                 </StatusBadge>
               </div>
               <div className="mt-0.5 text-muted">
-                score {v.quality_score ?? "—"}
+                {v.quality_score ?? "—"}% placed
                 {v.notes ? ` · ${v.notes}` : ""}
               </div>
             </div>

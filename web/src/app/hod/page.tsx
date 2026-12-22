@@ -49,7 +49,7 @@ export default async function HodHome() {
         <MetricCard label="Lecturers" value={String(lectTotal ?? 0)} sub={`${submitted} submitted availability`} />
         <MetricCard label="Sessions" value={String(sessCount ?? 0)} sub={sem.name} />
         <MetricCard label="TBA lecturers" value={String(tba ?? 0)} sub="assign before publish" />
-        <MetricCard label="Version" value={ver ? ver.status : "none"} sub={ver?.quality_score != null ? `score ${ver.quality_score}` : ""} />
+        <MetricCard label="Version" value={ver ? ver.status : "none"} sub={ver?.quality_score != null ? `${ver.quality_score}% placed` : ""} />
       </div>
       <div className="grid gap-3 lg:grid-cols-2">
         <section className="rounded-xl border border-cardline bg-card">

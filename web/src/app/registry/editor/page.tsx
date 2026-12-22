@@ -1,9 +1,10 @@
-﻿import { connection } from "next/server";
+import { connection } from "next/server";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge, EmptyState } from "@/components/ui";
 import { supabaseServer } from "@/lib/supabase-server";
 import { EditorClient } from "./editor-client";
 import { createDraftVersion } from "@/app/actions/editor";
+import { loadRuleBook } from "@/lib/rules-data";
 import { btnPrimaryCls } from "@/components/ui";
 
 export const instant = false;
@@ -16,17 +17,11 @@ export interface EditorPlacement {
   component: string;
   length: number;
   lecturer: string;
-  expected: number;
   courses: string[];
   day: number;
   startPeriod: number;
   roomId: string;
   roomCode: string;
-  roomCap: number;
-  roomType: string;
-  requiredRoomType: string;
-  cohorts: string[];
-  isElective: boolean;
   locked: boolean;
   overrideReason: string | null;
 }
@@ -34,8 +29,8 @@ export interface EditorPlacement {
 export default async function EditorPage() {
   await connection();
   const sb = await supabaseServer();
-  const { data: semesters } = await sb.from("semesters").select("id,name").order("created_at", { ascending: false });
-  const sems = (semesters ?? []) as { id: string; name: string }[];
+  const { data: semesters } = await sb.from("semesters").select("id,name,university_id").order("created_at", { ascending: false });
+  const sems = (semesters ?? []) as { id: string; name: string; university_id: string }[];
   const active = sems[0];
   if (!active) {
     return (
@@ -67,55 +62,35 @@ export default async function EditorPage() {
   const vers = (versions ?? []) as { id: string; status: string; quality_score: number | null; created_at: string }[];
   const draft = vers.find((v) => v.status === "draft") ?? vers[0];
 
+  const rules = draft ? await loadRuleBook(sb, active.university_id, active.id) : null;
   let placements: EditorPlacement[] = [];
   if (draft) {
     const { data: pl } = await sb
       .from("placements")
       .select(
-        "id,session_id,day_of_week,start_period,room_id,locked,override_reason,sessions(id,session_key,component,length_periods,expected_students,required_room_type,lecturers(name)),rooms(id,code,capacity,type),session_courses:session_id(course_id)"
+        "id,session_id,day_of_week,start_period,room_id,locked,override_reason,sessions(id,session_key,component,length_periods,lecturers(name)),rooms(id,code)"
       )
       .eq("version_id", draft.id);
     const sessIds = [...new Set(((pl ?? []) as { session_id: string }[]).map((p) => p.session_id))];
     const courseMap = new Map<string, string[]>();
-    const electiveMap = new Map<string, boolean>();
     if (sessIds.length > 0) {
       const { data: sc } = await sb
         .from("session_courses")
-        .select("session_id,courses(code,title,is_elective)")
+        .select("session_id,courses(code)")
         .in("session_id", sessIds);
       for (const r of (sc ?? []) as unknown as {
         session_id: string;
         courses:
-          | { code: string; title: string; is_elective: boolean }
-          | { code: string; title: string; is_elective: boolean }[]
+          | { code: string }
+          | { code: string }[]
           | null;
       }[]) {
         const arr = courseMap.get(r.session_id) ?? [];
         const c = Array.isArray(r.courses) ? r.courses[0] : r.courses;
         if (c) {
           arr.push(c.code);
-          if (!c.is_elective) electiveMap.set(r.session_id, false);
-          else if (!electiveMap.has(r.session_id)) electiveMap.set(r.session_id, true);
         }
         courseMap.set(r.session_id, arr);
-      }
-    }
-    const courseCodes = [...new Set([...courseMap.values()].flat())];
-    const cohortByCourse = new Map<string, string[]>();
-    if (courseCodes.length > 0) {
-      const { data: cc } = await sb
-        .from("cohort_courses")
-        .select("course_id,cohorts(programme_id,level),courses!inner(code)")
-        .in("courses.code", courseCodes);
-      for (const r of (cc ?? []) as unknown as {
-        cohorts: { programme_id: string; level: number } | { programme_id: string; level: number }[] | null;
-        courses: { code: string } | { code: string }[] | null;
-      }[]) {
-        const course = Array.isArray(r.courses) ? r.courses[0] : r.courses;
-        const cohort = Array.isArray(r.cohorts) ? r.cohorts[0] : r.cohorts;
-        if (!course || !cohort) continue;
-        const key = `${cohort.programme_id}:${cohort.level}`;
-        cohortByCourse.set(course.code, [...(cohortByCourse.get(course.code) ?? []), key]);
       }
     }
     const first = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
@@ -132,22 +107,18 @@ export default async function EditorPage() {
             session_key: string;
             component: string;
             length_periods: number;
-            expected_students: number;
-            required_room_type: string;
             lecturers: { name: string } | { name: string }[] | null;
           }
         | {
             session_key: string;
             component: string;
             length_periods: number;
-            expected_students: number;
-            required_room_type: string;
             lecturers: { name: string } | { name: string }[] | null;
           }[]
         | null;
       rooms:
-        | { id: string; code: string; capacity: number; type: string }
-        | { id: string; code: string; capacity: number; type: string }[]
+        | { id: string; code: string }
+        | { id: string; code: string }[]
         | null;
     }[]).map((p) => {
       const sess = first(p.sessions);
@@ -162,17 +133,11 @@ export default async function EditorPage() {
         component: sess?.component ?? "",
         length: sess?.length_periods ?? 1,
         lecturer: lec?.name ?? "TBA",
-        expected: sess?.expected_students ?? 0,
         courses: codes,
         day: p.day_of_week,
         startPeriod: p.start_period,
         roomId: p.room_id,
         roomCode: room?.code ?? "?",
-        roomCap: room?.capacity ?? 0,
-        roomType: room?.type ?? "lecture",
-        requiredRoomType: sess?.required_room_type ?? "any",
-        cohorts: [...new Set(codes.flatMap((c) => cohortByCourse.get(c) ?? []))],
-        isElective: electiveMap.get(p.session_id) ?? true,
         locked: p.locked,
         overrideReason: p.override_reason,
       };
@@ -195,7 +160,7 @@ export default async function EditorPage() {
 
   return (
     <Shell role="registry" active="/registry/editor" title="Timetable Editor">
-      {!draft ? (
+      {!draft || !rules ? (
         <>
           <PageHeader
             title="Editor"
@@ -213,6 +178,7 @@ export default async function EditorPage() {
           versionId={draft.id}
           versionStatus={draft.status}
           placements={placements}
+          rules={rules}
           days={days}
           periodLabels={Object.fromEntries(periodLabels)}
         />

@@ -30,12 +30,13 @@ export async function movePlacement(
   overrideReason?: string
 ) {
   const sb = await supabaseServer();
-  const patch: Record<string, unknown> = {
+  const patch = {
     day_of_week: day,
     start_period: startPeriod,
     room_id: roomId,
+    // A reason only covers the place it was given for, so moving the class clears it.
+    override_reason: overrideReason || null,
   };
-  if (overrideReason !== undefined) patch.override_reason = overrideReason || null;
   const { error } = await sb.from("placements").update(patch).eq("id", placementId);
   if (error) return { error: error.message };
   revalidatePath("/registry/editor");

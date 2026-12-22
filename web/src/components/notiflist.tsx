@@ -1,4 +1,5 @@
-﻿import { Shell } from "@/components/shell";
+import { connection } from "next/server";
+import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { btnSecondaryCls } from "@/components/ui";
 import { Bell } from "lucide-react";
@@ -17,6 +18,7 @@ export async function NotifList({
   heading,
   revalidate,
 }: NotifRole & { heading: string; revalidate: string }) {
+  await connection();
   const sb = await supabaseServer();
   const {
     data: { user },

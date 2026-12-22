@@ -11,6 +11,7 @@ import {
 } from "@/components/timetable";
 import { cn } from "@/lib/cn";
 import { movePlacement, toggleLock, logChange } from "@/app/actions/editor";
+import { checkRules, type RuleBook } from "@/lib/rules";
 import type { EditorPlacement } from "./page";
 
 const DAY_NAMES = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -29,6 +30,7 @@ interface Props {
   versionId: string;
   versionStatus: string;
   placements: EditorPlacement[];
+  rules: RuleBook;
   days: number[];
   periodLabels: Record<string, string>;
 }
@@ -36,6 +38,7 @@ interface Props {
 export function EditorClient({
   versionId,
   placements: initial,
+  rules,
   days,
   periodLabels,
 }: Props) {
@@ -57,6 +60,7 @@ export function EditorClient({
   const [savedTick, setSavedTick] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReason, setOverrideReason] = useState("");
+  const [saveError, setSaveError] = useState("");
   function flashSaved() {
     setSavedTick(true);
     window.setTimeout(() => setSavedTick(false), 2000);
@@ -73,97 +77,33 @@ export function EditorClient({
     return per;
   }, [periodLabels]);
 
-  // live clash check — mirrors solver/checker.py hard rules H2/H1/H3/H6/H7/H9.
-  // Anything this flags red, the publish gate will also block. Overrides downgrade to warn.
-  const { statuses, reasons } = useMemo(() => {
-    const st: Record<string, SlotStatus> = {};
-    const rs: Record<string, string> = {};
-    const occ = new Map<string, EditorPlacement[]>();
-    for (const p of items) {
-      for (let j = 0; j < p.length; j++) {
-        const key = `${p.day}:${p.startPeriod + j}`;
-        if (!occ.has(key)) occ.set(key, []);
-        occ.get(key)!.push(p);
+  // The same check runs before publishing, so what is red here is what would block it.
+  const { statuses, reasons, violations } = useMemo(() => {
+    const st: Record<string, SlotStatus> = Object.fromEntries(
+      items.map((p) => [p.id, p.overrideReason ? "warn" : "ok"]),
+    );
+    const rs: Record<string, string> = Object.fromEntries(
+      items.flatMap((p) => (p.overrideReason ? [[p.id, p.overrideReason]] : [])),
+    );
+    const { violations } = checkRules(
+      rules,
+      items.map((p) => ({
+        session: p.sessionId,
+        day: p.day,
+        start: p.startPeriod,
+        room: p.roomId,
+        override: p.overrideReason,
+      })),
+    );
+    for (const v of violations) {
+      for (const i of v.placements) {
+        const { id } = items[i];
+        rs[id] = st[id] === "bad" ? `${rs[id]} ${v.message}` : v.message;
+        st[id] = "bad";
       }
     }
-    const dayPeriods = new Map<number, number[]>();
-    for (const key of Object.keys(periodLabels)) {
-      const [d, pi] = key.split(":").map(Number);
-      if (!dayPeriods.has(d)) dayPeriods.set(d, []);
-      dayPeriods.get(d)!.push(pi);
-    }
-    for (const v of dayPeriods.values()) v.sort((a, b) => a - b);
-    for (const p of items) {
-      let status: SlotStatus = "ok";
-      let reason = "";
-      const fail = (r: string) => {
-        status = "bad";
-        reason = r;
-      };
-      // H6 capacity + H7 room type + H9 overrun: per-placement, checked first
-      if (p.expected > p.roomCap) {
-        fail(
-          `${p.expected} students do not fit in ${p.roomCode} (capacity ${p.roomCap}).`,
-        );
-      } else if (
-        p.requiredRoomType !== "any" &&
-        p.roomType !== p.requiredRoomType
-      ) {
-        fail(
-          `${p.sessionKey} needs a ${p.requiredRoomType.replace(/_/g, " ")}, but ${p.roomCode} is a ${p.roomType.replace(/_/g, " ")}.`,
-        );
-      } else {
-        const slots = dayPeriods.get(p.day) ?? [];
-        const idx = slots.indexOf(p.startPeriod);
-        if (idx === -1 || idx + p.length > slots.length) {
-          fail(
-            `${p.sessionKey} needs ${p.length} consecutive periods but the day ends here.`,
-          );
-        } else {
-          for (let j = 0; j < p.length; j++) {
-            const others = (
-              occ.get(`${p.day}:${p.startPeriod + j}`) ?? []
-            ).filter((o) => o.id !== p.id);
-            const roomClash = others.find((o) => o.roomId === p.roomId);
-            if (roomClash) {
-              fail(
-                `${p.roomCode} is already booked by ${roomClash.sessionKey} at this time.`,
-              );
-              break;
-            }
-            const lecClash =
-              p.lecturer !== "TBA" &&
-              others.find((o) => o.lecturer === p.lecturer);
-            if (lecClash) {
-              fail(
-                `${p.lecturer} teaches ${lecClash.sessionKey} at this time.`,
-              );
-              break;
-            }
-            if (!p.isElective) {
-              const cohortClash = others.find(
-                (o) =>
-                  !o.isElective && o.cohorts.some((c) => p.cohorts.includes(c)),
-              );
-              if (cohortClash) {
-                fail(
-                  `${p.sessionKey} and ${cohortClash.sessionKey} share students who cannot be in two places.`,
-                );
-                break;
-              }
-            }
-          }
-        }
-      }
-      if (status === "ok" && p.overrideReason) {
-        status = "warn";
-        reason = p.overrideReason;
-      }
-      st[p.id] = status;
-      if (reason) rs[p.id] = reason;
-    }
-    return { statuses: st, reasons: rs };
-  }, [items, periodLabels]);
+    return { statuses: st, reasons: rs, violations };
+  }, [items, rules]);
 
   const gridPeriods = useMemo(() => {
     const first = days[0];
@@ -217,7 +157,9 @@ export function EditorClient({
     const before = { ...p };
     setItems((prev) =>
       prev.map((i) =>
-        i.id === dragId ? { ...i, day, startPeriod: period } : i,
+        i.id === dragId ?
+          { ...i, day, startPeriod: period, overrideReason: null }
+        : i,
       ),
     );
     setDragId(null);
@@ -331,15 +273,12 @@ export function EditorClient({
           </button>
           <button
             className={`${btnPrimaryCls} !h-9`}
-            disabled={badCount > 0 && !overrideOpen}
-            title={
-              badCount > 0 ?
-                "This move breaks a rule, so it cannot be saved. You can override it, but you will need to give a reason."
-              : undefined
-            }
             onClick={() => {
-              if (badCount > 0) setOverrideOpen(true);
-              else flashSaved();
+              if (badCount === 0) return flashSaved();
+              if (!selected || statuses[selected.id] !== "bad")
+                setSelectedId(items.find((i) => statuses[i.id] === "bad")!.id);
+              setSaveError("");
+              setOverrideOpen(true);
             }}
           >
             Save
@@ -532,8 +471,8 @@ export function EditorClient({
               Override a rule
             </h2>
             <p className="mt-1 text-[13px] text-body">
-              This move breaks a rule: {reasons[selected.id]}. You can override
-              it, but you will need to give a reason.
+              {selected.sessionKey} breaks a rule: {reasons[selected.id]} You can
+              override it, but you will need to give a reason.
             </p>
             <label
               className="mt-4 block text-[13px] font-medium text-heading"
@@ -552,6 +491,11 @@ export function EditorClient({
             <p className="mt-1 text-xs text-muted">
               This is saved in the change log.
             </p>
+            {saveError && (
+              <p role="alert" className="mt-2 text-[13px] text-bad-text">
+                {saveError}
+              </p>
+            )}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 className={`${btnSecondaryCls} !border-cardline !text-heading`}
@@ -563,19 +507,27 @@ export function EditorClient({
                 className={btnPrimaryCls}
                 disabled={!overrideReason.trim()}
                 onClick={async () => {
-                  const p = items.find((i) => i.id === selected.id);
-                  if (p) {
-                    await logChange(
-                      versionId,
-                      `override: ${overrideReason.trim()}`,
-                      p,
-                      p,
+                  // The reason goes on every class in the clash, not just this one.
+                  const ids = new Set(
+                    violations
+                      .map((v) => v.placements.map((i) => items[i]))
+                      .filter((ps) => ps.some((p) => p.id === selected.id))
+                      .flatMap((ps) => ps.map((p) => p.id)),
+                  );
+                  const reason = overrideReason.trim();
+                  for (const p of items.filter((i) => ids.has(i.id))) {
+                    const res = await movePlacement(
+                      p.id,
+                      p.day,
+                      p.startPeriod,
+                      p.roomId,
+                      reason,
                     );
+                    if (res.error) return setSaveError(res.error);
+                    await logChange(versionId, `override: ${reason}`, p, p);
                     setItems((prev) =>
                       prev.map((i) =>
-                        i.id === p.id ?
-                          { ...i, overrideReason: overrideReason.trim() }
-                        : i,
+                        i.id === p.id ? { ...i, overrideReason: reason } : i,
                       ),
                     );
                   }

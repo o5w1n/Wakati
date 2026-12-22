@@ -164,6 +164,11 @@ export async function importCsvs(form: FormData): Promise<ImportResult> {
   if (parsed["sessions.csv"]) {
     if (!semesterId) errors.push({ file: "sessions.csv", line: 0, error: "Sessions need a semester — create one in Settings first." });
     else {
+      parsed["sessions.csv"].forEach((r, i) => {
+        if (r.lecturer_email && !lecByEmail.has(r.lecturer_email.toLowerCase())) {
+          errors.push({ file: "sessions.csv", line: i + 2, error: `Unknown lecturer ${r.lecturer_email}. ${r.session_key} was imported without a lecturer.` });
+        }
+      });
       const rows = parsed["sessions.csv"].map((r) => ({
         university_id: uni, semester_id: semesterId, session_key: r.session_key,
         component: r.component || "theory", length_periods: parseInt(r.length_periods, 10) || 1,

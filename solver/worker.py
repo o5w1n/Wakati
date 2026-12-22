@@ -1,4 +1,4 @@
-"""Wakati solver worker: polls solve_jobs, runs the CP-SAT solver, writes draft versions.
+"""Wakati solver worker: polls solve_jobs, runs the solver, writes draft versions.
 
 Usage:
   set SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=...
@@ -8,20 +8,20 @@ Usage:
 Requires: ortools, supabase (pip install ortools supabase).
 
 Loop per job:
-  1. claim oldest queued job (status -> running, progress 5)
-  2. read semester inputs (periods, rooms, sessions, session_courses, cohorts,
-     cohort_courses, students, elective_choices, lecturer_availability, blocked_slots,
-     semester_rules) and feed them to solve.py's model via temp CSVs
-  3. run solver -> placements JSON
-  4. create timetable_versions row (draft), insert placements
-  5. job -> done (progress 100, quality_score, conflict_report, version_id)
-     or -> failed (error text)
-Safety: never touches published versions; always creates a new draft.
+  1. claim the oldest queued job (status -> running)
+  2. read the semester and turn it into a rules.Problem
+  3. solve, keeping the locked classes of the version open in the editor
+  4. re-check the result against the hard rules
+  5. write a new draft version and mark the job done, or mark it failed and leave nothing behind
+Safety: never touches existing versions; always creates a new draft.
 """
-import argparse, csv, json, os, subprocess, sys, tempfile, time, traceback
+import argparse, os, sys, time, traceback
+from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rules, solve  # noqa: E402
 
 def need(name):
     v = os.environ.get(name)
@@ -33,25 +33,35 @@ def sb_client():
     from supabase import create_client
     return create_client(need("SUPABASE_URL"), need("SUPABASE_SERVICE_ROLE_KEY"))
 
-def rows_csv(path, rows, fields):
-    with open(path, "w", newline="", encoding="utf-8") as fh:
-        w = csv.DictWriter(fh, fieldnames=fields)
-        w.writeheader()
-        for r in rows:
-            w.writerow({f: r.get(f, "") for f in fields})
+ORDER = {"session_courses": "session_id", "cohort_courses": "cohort_id", "elective_choices": "student_id",
+         "lecturer_availability": "lecturer_id", "semester_rules": "rule_id"}
 
 def table(sb, name, **eq):
-    q = sb.table(name).select("*")
-    for k, v in eq.items():
-        q = q.eq(k, v)
-    out, pages = [], 0
+    out, page = [], 0
     while True:
-        r = q.range(pages * 1000, pages * 1000 + 999).execute()
-        out.extend(r.data or [])
-        if len(r.data or []) < 1000:
-            break
-        pages += 1
-    return out
+        q = sb.table(name).select("*")
+        for k, v in eq.items():
+            q = q.eq(k, v)
+        # Pages need a fixed order, or rows can repeat or go missing between them.
+        q = q.order(ORDER.get(name, "id"))
+        if name in ("session_courses", "cohort_courses", "elective_choices"):
+            q = q.order("course_id")
+        if name == "lecturer_availability":
+            q = q.order("day_of_week").order("period_index")
+        rows = q.range(page * 1000, page * 1000 + 999).execute().data or []
+        out.extend(rows)
+        if len(rows) < 1000:
+            return out
+        page += 1
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+def fail_abandoned(sb, time_limit):
+    """A worker that was stopped mid-run leaves its job on "running", which would block new runs for that semester."""
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=time_limit * 2 + 600)).isoformat()
+    for job in sb.table("solve_jobs").select("*").eq("status", "running").lt("updated_at", cutoff).execute().data or []:
+        fail(sb, job, "The solver was stopped before it finished. Run it again.")
 
 def claim_job(sb):
     r = sb.table("solve_jobs").select("*").eq("status", "queued").order("created_at").limit(1).execute()
@@ -59,159 +69,115 @@ def claim_job(sb):
     if not jobs:
         return None
     job = jobs[0]
-    u = sb.table("solve_jobs").update({"status": "running", "progress": 5}).eq("id", job["id"]).eq("status", "queued").execute()
+    u = sb.table("solve_jobs").update({"status": "running", "progress": 5, "updated_at": now()}).eq("id", job["id"]).eq("status", "queued").execute()
     if not (u.data or []):
         return None  # someone else claimed it
     return job
 
-def build_csvs(sb, job, tmp):
-    sem_id = job["semester_id"]
-    uni_id = job["university_id"]
-    rooms = table(sb, "rooms", university_id=uni_id)
-    sessions = table(sb, "sessions", semester_id=sem_id)
-    sc = table(sb, "session_courses")
-    sc = [r for r in sc if r["session_id"] in {s["id"] for s in sessions}]
-    cohorts = table(sb, "cohorts", university_id=uni_id)
-    cc = table(sb, "cohort_courses")
-    students = table(sb, "students", university_id=uni_id)
-    ec = table(sb, "elective_choices", semester_id=sem_id)
-    avail = table(sb, "lecturer_availability", semester_id=sem_id)
-    blocked = table(sb, "blocked_slots", semester_id=sem_id)
-    periods = table(sb, "periods", semester_id=sem_id)
+LIMIT_PARAM = {"P5": "max_periods_per_day", "P6": "max_consecutive"}
 
-    lecturers = {l["id"]: l for l in table(sb, "lecturers", university_id=uni_id)}
-    courses = {c["id"]: c for c in table(sb, "courses", university_id=uni_id)}
-    programmes = {p["id"]: p for p in table(sb, "programmes", university_id=uni_id)}
+def load(sb, uni, sem):
+    """Everything the solver needs, keyed by database ids so that missing emails or repeated names cannot confuse it."""
+    lecturers = {r["id"]: r["name"] for r in table(sb, "lecturers", university_id=uni)}
+    student_cohort = {r["id"]: r.get("cohort_id") for r in table(sb, "students", university_id=uni)}
+    courses, cohorts, choices = defaultdict(list), defaultdict(list), defaultdict(list)
+    for r in table(sb, "session_courses", university_id=uni): courses[r["session_id"]].append(r["course_id"])
+    for r in table(sb, "cohort_courses", university_id=uni): cohorts[r["course_id"]].append(r["cohort_id"])
+    for r in table(sb, "elective_choices", semester_id=sem): choices[r["student_id"]].append(r["course_id"])
+    avail = table(sb, "lecturer_availability", semester_id=sem)
+    def cells(status): return [(r["lecturer_id"], r["day_of_week"], r["period_index"]) for r in avail if r["status"] == status]
+    problem = rules.Problem({
+        "grid": [(r["day_of_week"], r["period_index"]) for r in table(sb, "periods", semester_id=sem)],
+        "rooms": [{**{k: r[k] for k in ("id", "capacity", "type", "active")}, "name": r["code"]} for r in table(sb, "rooms", university_id=uni)],
+        "sessions": [{"id": s["id"], "name": s["session_key"], "courses": courses[s["id"]], "length": s["length_periods"], "times": s["times_per_week"],
+                      "roomType": s["required_room_type"], "expected": s["expected_students"], "lecturer": s.get("lecturer_id"),
+                      "lecturerName": lecturers.get(s.get("lecturer_id")), "group": s.get("group_label"), "component": s.get("component") or "theory"}
+                     for s in table(sb, "sessions", semester_id=sem)],
+        "electives": [r["id"] for r in table(sb, "courses", university_id=uni) if r.get("is_elective")],
+        "cohorts": cohorts,
+        "students": [{"cohort": student_cohort.get(i), "courses": cs} for i, cs in choices.items()],
+        "unavailable": cells("unavailable"), "preferred": cells("preferred"),
+        "blocked": [(r["day_of_week"], r["period_index"], r.get("room_id")) for r in table(sb, "blocked_slots", semester_id=sem)],
+    })
+    prefs = {r["rule_id"]: {"weight": r["weight"] if r["enabled"] else 0, "limit": (r.get("params") or {}).get(LIMIT_PARAM.get(r["rule_id"], ""))}
+             for r in table(sb, "semester_rules", semester_id=sem) if r["rule_id"].startswith("P")}
+    return problem, prefs
 
-    rows_csv(tmp / "rooms.csv", rooms, ["code", "capacity", "type"])
-    sess_rows = []
-    for s in sessions:
-        lect = lecturers.get(s.get("lecturer_id") or "")
-        sess_rows.append({
-            "session_key": s["session_key"],
-            "lecturer_email": (lect or {}).get("email", ""),
-            "length_periods": s["length_periods"],
-            "times_per_week": s["times_per_week"],
-            "required_room_type": s["required_room_type"],
-            "expected_students": s["expected_students"],
-            "group_label": s.get("group_label") or "",
-            "component": s.get("component") or "theory",
-        })
-    rows_csv(tmp / "sessions.csv", sess_rows,
-             ["session_key", "lecturer_email", "length_periods", "times_per_week",
-              "required_room_type", "expected_students", "group_label", "component"])
-    rows_csv(tmp / "session_courses.csv",
-             [{"session_key": next((s["session_key"] for s in sessions if s["id"] == r["session_id"]), ""),
-               "course_code": (courses.get(r["course_id"]) or {}).get("code", "")} for r in sc],
-             ["session_key", "course_code"])
-    rows_csv(tmp / "courses.csv",
-             [{"code": c.get("code", ""), "is_elective": str(bool(c.get("is_elective", False))).lower()}
-              for c in courses.values()],
-             ["code", "is_elective"])
-    # cohort rows (needs cohort -> programme + level)
-    cohort_by_id = {c["id"]: c for c in cohorts}
-    cc_rows = []
-    for r in cc:
-        ch = cohort_by_id.get(r["cohort_id"], {})
-        prog = programmes.get(ch.get("programme_id") or {}, {})
-        cc_rows.append({"programme_code": prog.get("code", ""), "level": ch.get("level", ""),
-                        "course_code": (courses.get(r["course_id"]) or {}).get("code", "")})
-    rows_csv(tmp / "cohort_courses.csv", cc_rows, ["programme_code", "level", "course_code"])
-    stu_by_id = {s["id"]: s for s in students}
-    rows_csv(tmp / "elective_choices.csv",
-             [{"student_index": (stu_by_id.get(r["student_id"]) or {}).get("index_number", r["student_id"]),
-               "course_code": (courses.get(r["course_id"]) or {}).get("code", "")} for r in ec],
-             ["student_index", "course_code"])
-    rows_csv(tmp / "lecturer_availability.csv",
-             [{"lecturer_email": (lecturers.get(r["lecturer_id"]) or {}).get("email", ""),
-               "day_of_week": r["day_of_week"], "period_index": r["period_index"],
-               "status": r["status"]} for r in avail],
-             ["lecturer_email", "day_of_week", "period_index", "status"])
-    rooms_by_id = {r["id"]: r for r in rooms}
-    rows_csv(tmp / "blocked_slots.csv",
-             [{"day_of_week": r["day_of_week"], "period_index": r["period_index"],
-               "room_code": (rooms_by_id.get(r.get("room_id") or "") or {}).get("code", "")} for r in blocked],
-             ["day_of_week", "period_index", "room_code"])
-    rows_csv(tmp / "periods.csv", periods, ["day_of_week", "period_index", "start_time", "end_time"])
-    # rule toggles + weights (semester_rules); solve.py honors H on/off and P1/P7 weights.
-    # P2-P9 are documented in solve.py's RULE_STATUS and applied as modeled.
-    rules = table(sb, "semester_rules", semester_id=sem_id)
-    rows_csv(tmp / "semester_rules.csv", rules, ["rule_id", "enabled", "weight", "params"])
-    return {"sessions": sessions, "rooms_by_code": {r["code"]: r for r in rooms},
-            "lect_by_email": {(l.get("email") or ""): l for l in lecturers.values()}}
+def versions(sb, sem):
+    return sb.table("timetable_versions").select("id,status").eq("semester_id", sem).order("created_at", desc=True).execute().data or []
 
-def run_solver(tmp, time_limit):
-    out = tmp / "placements.json"
-    p = subprocess.run([sys.executable, "-I", str(HERE / "solve.py"), str(tmp),
-                        "--time-limit", str(time_limit), "--out", str(out)],
-                       capture_output=True, text=True)
-    data = json.loads(out.read_text()) if out.exists() else {"placed": [], "unplaced": [],
-        "score": 0, "status": "FAILED", "fatal": [p.stderr[-2000:] or p.stdout[-2000:] or "solver produced no output"]}
-    return data
+def placements(sb, version, **eq):
+    return [{"session": r["session_id"], "day": r["day_of_week"], "start": r["start_period"], "room": r["room_id"], "override": r.get("override_reason")}
+            for r in table(sb, "placements", version_id=version["id"], **eq)] if version else []
 
-def apply_result(sb, job, ctx, result):
-    sem_id, uni_id = job["semester_id"], job["university_id"]
-    if result.get("fatal"):
-        sb.table("solve_jobs").update({"status": "failed", "progress": 100,
-            "error": "; ".join(result["fatal"])}).eq("id", job["id"]).execute()
-        # restore semester to review if versions exist, else setup
-        v = sb.table("timetable_versions").select("id", count="exact").eq("semester_id", sem_id).limit(1).execute()
-        sb.table("semesters").update(
-            {"status": "review" if (v.count or 0) > 0 else "setup"}
-        ).eq("id", sem_id).execute()
-        return
-    # new draft version
-    v = sb.table("timetable_versions").insert({
-        "university_id": uni_id, "semester_id": sem_id, "status": "draft",
-        "quality_score": result.get("score", 0),
-        "notes": f"solver {result.get('status', '')}, {len(result.get('placed', []))} placed",
-    }).execute()
-    version_id = v.data[0]["id"]
-    rooms_by_code = ctx["rooms_by_code"]
-    sess_by_key = {s["session_key"]: s for s in ctx["sessions"]}
-    # solver emits one placement per session occurrence; insert as-is
-    prows = []
-    for p in result.get("placed", []):
-        s = sess_by_key.get(p["session_key"])
-        room = rooms_by_code.get(p["room"])
-        if not s or not room:
-            continue
-        prows.append({
-            "university_id": uni_id, "version_id": version_id, "session_id": s["id"],
-            "day_of_week": p["day"], "start_period": p["start_period"], "room_id": room["id"],
-        })
-    if prows:
-        sb.table("placements").insert(prows).execute()
-    conflicts = [{"session_key": u["session_key"], "reason": u.get("reason", "")} for u in result.get("unplaced", [])]
-    sb.table("solve_jobs").update({"status": "done", "progress": 100,
-        "quality_score": result.get("score", 0), "conflict_report": conflicts,
-        "version_id": version_id}).eq("id", job["id"]).execute()
-    sb.table("semesters").update({"status": "review"}).eq("id", sem_id).execute()
-    # audit entry
-    sb.table("change_log").insert({
-        "university_id": uni_id, "version_id": version_id, "actor": job.get("created_by"),
-        "action": f"Solve job finished: {result.get('status', '')}, score {result.get('score', 0)}, "
-                  f"{len(result.get('placed', []))} placed, {len(conflicts)} unplaced",
-    }).execute()
+def settle_semester(sb, sem):
+    """Students only see semesters marked published, so a semester with a live timetable must stay that way."""
+    have = {v["status"] for v in versions(sb, sem)}
+    status = "published" if "published" in have else "review" if have else "setup"
+    sb.table("semesters").update({"status": status}).eq("id", sem).execute()
+
+def fail(sb, job, message, report=()):
+    sb.table("solve_jobs").update({"status": "failed", "progress": 100, "error": message, "conflict_report": list(report), "updated_at": now()}).eq("id", job["id"]).execute()
+    settle_semester(sb, job["semester_id"])
+    print(f"job {job['id']} failed: {message}", flush=True)
+
+def save_draft(sb, job, out):
+    uni, sem = job["university_id"], job["semester_id"]
+    note = f"solver {out['status']}, {len(out['placed'])} placed" + (f". {out['notes']}" if out.get("notes") else "")
+    version = sb.table("timetable_versions").insert({"university_id": uni, "semester_id": sem, "status": "draft", "quality_score": out["score"], "notes": note}).execute().data[0]["id"]
+    try:
+        sb.table("placements").insert([{
+            "university_id": uni, "version_id": version, "session_id": p["session"], "day_of_week": p["day"], "start_period": p["start"],
+            "room_id": p["room"], "locked": p["locked"], "override_reason": p.get("override")} for p in out["placed"]]).execute()
+    except Exception:
+        sb.table("timetable_versions").delete().eq("id", version).execute()
+        raise
+    return version
+
+def run_job(sb, job, time_limit):
+    uni, sem = job["university_id"], job["semester_id"]
+    problem, prefs = load(sb, uni, sem)
+    have = versions(sb, sem)
+    editing = next((v for v in have if v["status"] == "draft"), have[0] if have else None)  # same choice as the editor page
+    live = next((v for v in have if v["status"] == "published"), None)
+    locked = placements(sb, editing, locked=True)
+    sb.table("solve_jobs").update({"progress": 15, "updated_at": now()}).eq("id", job["id"]).execute()
+
+    out = solve.solve(problem, time_limit, prefs, locked, placements(sb, live))
+    if "fatal" in out:
+        return fail(sb, job, " ".join(out["fatal"]))
+    report = [{"session_key": problem.name(u["session"]), "missing": u["missing"], "reason": u["reason"]} for u in out["unplaced"]]
+    if not out["placed"]:
+        return fail(sb, job, "None of the classes could be placed.", report)
+    keep = {i for i, p in enumerate(out["placed"]) if p["locked"]}
+    for v in rules.check(problem, out["placed"])["violations"]:
+        if not set(v["placements"]) <= keep:
+            raise RuntimeError(f"solver output breaks {v['rule']}: {v['message']}")
+        report.append({"session_key": problem.name(v["sessions"][0]), "missing": 0, "reason": f"Locked in place with a clash. {v['message']}"})
+
+    version = save_draft(sb, job, out)
+    try:
+        sb.table("solve_jobs").update({"status": "done", "progress": 100, "quality_score": out["score"], "conflict_report": report, "version_id": version, "updated_at": now()}).eq("id", job["id"]).execute()
+        settle_semester(sb, sem)
+        lost = sum(u["missing"] for u in out["unplaced"])
+        sb.table("change_log").insert({"university_id": uni, "version_id": version, "actor": job.get("created_by"),
+            "action": f"Solve job finished: {len(out['placed'])} classes placed, {lost} left out"}).execute()
+    except Exception:
+        sb.table("timetable_versions").delete().eq("id", version).execute()
+        raise
+    print(f"job {job['id']} done: {out['status']}, {len(out['placed'])} placed, {lost} left out", flush=True)
 
 def process_one(sb, time_limit):
+    fail_abandoned(sb, time_limit)
     job = claim_job(sb)
     if not job:
         return False
     print(f"claimed job {job['id']} semester {job['semester_id']}", flush=True)
     try:
-        with tempfile.TemporaryDirectory() as td:
-            tmp = Path(td)
-            ctx = build_csvs(sb, job, tmp)
-            sb.table("solve_jobs").update({"progress": 15}).eq("id", job["id"]).execute()
-            result = run_solver(tmp, time_limit)
-            sb.table("solve_jobs").update({"progress": 90}).eq("id", job["id"]).execute()
-        apply_result(sb, job, ctx, result)
-        print(f"job {job['id']} done: {result.get('status')} score {result.get('score')}", flush=True)
+        run_job(sb, job, time_limit)
     except Exception:
-        err = traceback.format_exc()[-3000:]
-        print(f"job {job['id']} failed:\n{err}", flush=True)
-        sb.table("solve_jobs").update({"status": "failed", "progress": 100, "error": err}).eq("id", job["id"]).execute()
+        traceback.print_exc()  # details stay in the worker's log; the page shows the short version
+        fail(sb, job, "Something went wrong while generating. The details are in the solver's log.")
     return True
 
 def main():

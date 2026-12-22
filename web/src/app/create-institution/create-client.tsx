@@ -190,7 +190,7 @@ export function CreateClient({ signedInEmail, initialName }: { signedInEmail: st
             {step === 1 ? (
               <Link href={account ? "/signup" : "/get-started"} className="text-sm text-body transition-colors hover:text-heading">Cancel</Link>
             ) : (
-              <button type="button" onClick={() => setStep(step - 1)} className="inline-flex items-center gap-1.5 text-sm text-body transition-colors hover:text-heading">
+              <button type="button" onClick={() => { setError(""); setStep(step - 1); }} className="inline-flex items-center gap-1.5 text-sm text-body transition-colors hover:text-heading">
                 <ArrowLeft size={15} aria-hidden /> Back
               </button>
             )}
@@ -198,7 +198,7 @@ export function CreateClient({ signedInEmail, initialName }: { signedInEmail: st
               <button
                 type="button"
                 disabled={(step === 1 && !canNext1) || (step === 2 && !canNext2)}
-                onClick={() => setStep(step + 1)}
+                onClick={() => { setError(""); setStep(step + 1); }}
                 className={btnPrimaryCls}
               >
                 Next <ArrowRight size={15} aria-hidden />

@@ -51,7 +51,7 @@ export default async function LecturerHome() {
         const ids = mySess.map((s) => s.id);
         const { data: pl } = await sb
           .from("placements")
-          .select("day_of_week,start_period,session_id,rooms(code),periods:periods!inner(start_time)")
+          .select("day_of_week,start_period,session_id,rooms(code)")
           .eq("version_id", ver.id)
           .in("session_id", ids)
           .order("day_of_week")
@@ -61,16 +61,21 @@ export default async function LecturerHome() {
         const row = ((pl ?? []) as unknown as {
           day_of_week: number; start_period: number; session_id: string;
           rooms: { code: string } | { code: string }[] | null;
-          periods: { start_time: string } | { start_time: string }[] | null;
         }[])[0];
         if (row) {
           const key = mySess.find((s) => s.id === row.session_id)?.session_key ?? "";
           const room = first(row.rooms);
-          const per = first(row.periods);
+          const { data: per } = await sb
+            .from("periods")
+            .select("start_time")
+            .eq("semester_id", sem.id)
+            .eq("day_of_week", row.day_of_week)
+            .eq("period_index", row.start_period)
+            .maybeSingle();
           const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
           nextClass = {
             code: key, title: "", day: days[row.day_of_week] ?? "",
-            start: (per?.start_time ?? "").slice(0, 5), room: room?.code ?? "?",
+            start: ((per as { start_time: string } | null)?.start_time ?? "").slice(0, 5), room: room?.code ?? "?",
           };
         }
       }
