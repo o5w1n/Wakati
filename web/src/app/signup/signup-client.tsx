@@ -6,12 +6,13 @@ import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, User } from "lucide-react";
 import { Logo } from "@/components/brand";
 import { btnPrimaryCls, btnSecondaryCls, inputCls, inputWithIconCls } from "@/components/ui";
-import { acceptInvite } from "@/app/actions/auth";
+import { acceptInvite, signOut } from "@/app/actions/auth";
+import { createAccount, errorMessage } from "@/lib/account";
 import { supabaseBrowser } from "@/lib/supabase-client";
 
 const initial = { error: "" } as { error?: string };
 
-function InviteForm() {
+function InviteForm({ initialInvite }: { initialInvite: string }) {
   const [state, action, pending] = useActionState(
     async (_: typeof initial, form: FormData) => (await acceptInvite(form)) ?? initial,
     initial
@@ -29,7 +30,8 @@ function InviteForm() {
             id="token"
             name="token"
             required
-            placeholder="Paste token from your admin’s email…"
+            defaultValue={initialInvite}
+            placeholder="Paste the token from your admin…"
             className={`${inputWithIconCls} font-mono`}
           />
         </div>
@@ -42,12 +44,20 @@ function InviteForm() {
   );
 }
 
-export default function SignupClient({ signedInEmail }: { signedInEmail: string | null }) {
+export default function SignupClient({
+  signedInEmail,
+  initialInvite,
+  requestStatus,
+}: {
+  signedInEmail: string | null;
+  initialInvite: string;
+  requestStatus: "pending" | "approved" | "rejected" | null;
+}) {
   const router = useRouter();
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [inviteToken, setInviteToken] = useState("");
+  const [inviteToken, setInviteToken] = useState(initialInvite);
   const [showPw, setShowPw] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -58,22 +68,25 @@ export default function SignupClient({ signedInEmail }: { signedInEmail: string 
     setPending(true);
     try {
       const sb = supabaseBrowser();
-      const { data, error: signErr } = await sb.auth.signUp({
-        email: email.trim(),
+      const token = inviteToken.trim();
+      const outcome = await createAccount(sb, {
+        email,
         password,
-        options: { data: { full_name: fullName.trim() } },
+        fullName,
+        next: token ? `/signup?invite=${encodeURIComponent(token)}` : "/signup",
       });
-      if (signErr) throw signErr;
-
-      if (!data.session) {
+      if (outcome === "confirm") {
         router.push("/signup/pending?confirm=1");
         return;
       }
 
-      const token = inviteToken.trim();
       if (token) {
         const { error: rpcErr } = await sb.rpc("accept_invite", { p_token: token });
-        if (rpcErr) throw rpcErr;
+        if (rpcErr) {
+          // The account exists now, so carry on from the signed-in view instead of signing up again.
+          router.refresh();
+          throw rpcErr;
+        }
         await sb.auth.refreshSession();
         router.push("/post-login");
         router.refresh();
@@ -81,8 +94,8 @@ export default function SignupClient({ signedInEmail }: { signedInEmail: string 
       }
 
       router.refresh();
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Could not create account.");
+    } catch (err) {
+      setError(errorMessage(err, "Could not create account."));
     } finally {
       setPending(false);
     }
@@ -101,7 +114,14 @@ export default function SignupClient({ signedInEmail }: { signedInEmail: string 
                 Signed in as <span className="font-medium text-heading">{signedInEmail}</span>. Accept an invite token or choose how to join an institution.
               </p>
 
-              <InviteForm />
+              {requestStatus === "rejected" && (
+                <p className="mt-4 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-text">
+                  Your last request to join was declined. Check with your Registry, or join another way below.
+                </p>
+              )}
+              {error ? <p className="mt-4 text-[13px] text-bad-text">{error}</p> : null}
+
+              <InviteForm initialInvite={initialInvite} />
 
               <div className="mt-6 space-y-2.5 border-t border-cardline pt-5">
                 <Link href="/signup/request" className={`${btnSecondaryCls} w-full`}>
@@ -117,6 +137,9 @@ export default function SignupClient({ signedInEmail }: { signedInEmail: string 
                   Join with access code
                 </Link>
               </p>
+              <form action={signOut} className="mt-3 text-center">
+                <button type="submit" className="text-[13px] text-body hover:text-heading">Not you? Sign out</button>
+              </form>
             </>
           ) : (
             <>

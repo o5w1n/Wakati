@@ -1,10 +1,11 @@
-﻿import { connection } from "next/server";
+import { connection } from "next/server";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge, Field, EmptyState } from "@/components/ui";
 import { inputCls, btnPrimaryCls, btnSecondaryCls } from "@/components/ui";
 import { ActionForm } from "@/components/action-form";
+import { CopyInviteLink } from "@/components/copy-invite-link";
 import { supabaseServer } from "@/lib/supabase-server";
-import { inviteMember, reviewRequest, revokeInvite } from "@/app/actions/members";
+import { inviteMember, linkMember, reviewRequest, revokeInvite, unlinkMember } from "@/app/actions/members";
 import { createAccessCode, toggleAccessCode, deleteAccessCode } from "@/app/actions/access-codes";
 
 export const instant = false;
@@ -20,14 +21,23 @@ interface Inv {
   id: string;
   email: string;
   role: string;
+  token: string;
   created_at: string;
   expires_at: string;
+}
+interface LecturerOption {
+  id: string;
+  name: string;
+  email: string | null;
 }
 interface Mem {
   id: string;
   full_name: string | null;
   email: string;
   role: string;
+  lecturer_id: string | null;
+  student_id: string | null;
+  students: { full_name: string | null; index_number: string } | null;
 }
 interface AccessCode {
   id: string;
@@ -57,7 +67,7 @@ export default async function Members() {
     }
   }
 
-  const [{ data: requests }, { data: invites }, { data: members }, { data: codes }] = await Promise.all([
+  const [{ data: requests }, { data: invites }, { data: members }, { data: codes }, { data: lecturers }] = await Promise.all([
     sb
       .from("join_requests")
       .select("id,full_name,email,requested_role,created_at")
@@ -65,18 +75,25 @@ export default async function Members() {
       .order("created_at"),
     sb
       .from("invites")
-      .select("id,email,role,created_at,expires_at")
+      .select("id,email,role,token,created_at,expires_at")
       .is("accepted_at", null)
       .order("created_at", { ascending: false }),
-    sb.from("profiles").select("id,full_name,email,role").order("email"),
+    sb.from("profiles").select("id,full_name,email,role,lecturer_id,student_id,students(full_name,index_number)").order("email"),
     sb
       .from("institution_access_codes")
       .select("id,role,code,label,active,uses_count,max_uses,expires_at,created_at")
       .order("created_at", { ascending: false }),
+    sb.from("lecturers").select("id,name,email").order("name"),
   ]);
   const reqs = (requests ?? []) as Req[];
   const invs = (invites ?? []) as Inv[];
-  const mems = (members ?? []) as Mem[];
+  const mems = (members ?? []) as unknown as Mem[];
+  const lecs = (lecturers ?? []) as LecturerOption[];
+  const linkedLecturers = new Set(mems.map((m) => m.lecturer_id));
+  const freeLecturers = lecs.filter((l) => !linkedLecturers.has(l.id));
+  const unlinked = mems.filter(
+    (m) => (m.role === "lecturer" && !m.lecturer_id) || (m.role === "student" && !m.student_id)
+  ).length;
   const accessCodes = (codes ?? []) as AccessCode[];
 
   return (
@@ -240,7 +257,7 @@ export default async function Members() {
         </section>
       )}
 
-      <div className="grid gap-3 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 lg:grid-cols-3">
         <section className="rounded-xl border border-cardline bg-card p-4">
           <div className="mb-4 text-sm font-medium text-heading">Invite by email</div>
           <ActionForm action={inviteMember} className="space-y-3">
@@ -255,7 +272,8 @@ export default async function Members() {
                 <option value="timetable_admin">Timetable admin</option>
               </select>
             </Field>
-            <button className={btnPrimaryCls}>Send invite</button>
+            <button className={btnPrimaryCls}>Create invite</button>
+            <p className="text-xs text-muted">Wakati doesn’t email invites yet. Copy the link below and send it yourself.</p>
           </ActionForm>
           {invs.length > 0 && (
             <div className="mt-4 border-t border-cardline pt-3">
@@ -273,9 +291,12 @@ export default async function Members() {
                         {i.role} · expires {new Date(i.expires_at).toLocaleDateString()}
                       </span>
                     </span>
-                    <form action={revoke}>
-                      <button className="text-primary hover:underline">Revoke</button>
-                    </form>
+                    <span className="flex shrink-0 items-center gap-3 pl-3">
+                      <CopyInviteLink token={i.token} />
+                      <form action={revoke}>
+                        <button className="text-bad-text hover:underline">Revoke</button>
+                      </form>
+                    </span>
                   </div>
                 );
               })}
@@ -284,17 +305,26 @@ export default async function Members() {
         </section>
 
         <section className="rounded-xl border border-cardline bg-card p-4 lg:col-span-2">
-          <div className="mb-3 text-sm font-medium text-heading">All members</div>
+          <div className="mb-3">
+            <div className="flex items-center gap-2 text-sm font-medium text-heading">
+              All members {unlinked > 0 && <StatusBadge tone="warn">{`${unlinked} not linked`}</StatusBadge>}
+            </div>
+            <p className="mt-0.5 text-[13px] text-body">
+              Lecturers and students link to their record automatically when the emails match. Link the rest here so they
+              can see their own timetable.
+            </p>
+          </div>
           {mems.length === 0 ? (
             <EmptyState title="No members yet" sub="Share access codes or invite your first members." />
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[520px] text-[13px]">
+              <table className="w-full min-w-[600px] text-[13px]">
                 <thead>
                   <tr className="border-b border-cardline text-left text-body">
                     <th className="px-3 py-2 font-medium">Name</th>
                     <th className="px-3 py-2 font-medium">Email</th>
                     <th className="px-3 py-2 font-medium">Role</th>
+                    <th className="px-3 py-2 font-medium">Record</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-cardline">
@@ -303,6 +333,9 @@ export default async function Members() {
                       <td className="px-3 py-2 font-medium text-heading">{m.full_name ?? "—"}</td>
                       <td className="px-3 py-2 text-muted">{m.email}</td>
                       <td className="px-3 py-2 capitalize">{m.role.replace("_", " ")}</td>
+                      <td className="px-3 py-2">
+                        <MemberRecord member={m} lecturers={lecs} freeLecturers={freeLecturers} />
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -312,5 +345,57 @@ export default async function Members() {
         </section>
       </div>
     </Shell>
+  );
+}
+
+function MemberRecord({
+  member,
+  lecturers,
+  freeLecturers,
+}: {
+  member: Mem;
+  lecturers: LecturerOption[];
+  freeLecturers: LecturerOption[];
+}) {
+  if (member.role !== "lecturer" && member.role !== "student") return <span className="text-muted">—</span>;
+
+  if (member.lecturer_id || member.student_id) {
+    const label = member.lecturer_id
+      ? lecturers.find((l) => l.id === member.lecturer_id)?.name
+      : [member.students?.index_number, member.students?.full_name].filter(Boolean).join(" · ");
+    return (
+      <ActionForm action={unlinkMember.bind(null, member.id)} className="flex flex-wrap items-center gap-x-3">
+        <span className="text-heading">{label || "Linked"}</span>
+        <button className="text-xs text-body hover:underline" aria-label={`Unlink ${member.email}`}>Unlink</button>
+      </ActionForm>
+    );
+  }
+
+  return (
+    <ActionForm action={linkMember.bind(null, member.id)} className="flex flex-wrap items-center gap-2">
+      {member.role === "lecturer" ? (
+        <select
+          name="record_id"
+          required
+          defaultValue=""
+          aria-label={`Lecturer record for ${member.email}`}
+          className={`${inputCls} !h-8 !w-44`}
+        >
+          <option value="" disabled>Choose lecturer…</option>
+          {freeLecturers.map((l) => (
+            <option key={l.id} value={l.id}>{l.email ? `${l.name} (${l.email})` : l.name}</option>
+          ))}
+        </select>
+      ) : (
+        <input
+          name="index_number"
+          required
+          placeholder="Index number"
+          aria-label={`Index number for ${member.email}`}
+          className={`${inputCls} !h-8 !w-44`}
+        />
+      )}
+      <button className={`${btnSecondaryCls} !h-8 !px-3 !text-xs`}>Link</button>
+    </ActionForm>
   );
 }

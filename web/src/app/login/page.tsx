@@ -1,13 +1,23 @@
-﻿"use client";
+"use client";
 
-import { useActionState, useState } from "react";
+import { Suspense, useActionState, useState } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { Logo } from "@/components/brand";
 import { inputWithIconCls, btnPrimaryCls } from "@/components/ui";
 import { signIn } from "@/app/actions/auth";
 
 const initial = { error: "" } as { error?: string };
+
+function LinkNotice() {
+  if (useSearchParams().get("notice") !== "link") return null;
+  return (
+    <p className="mt-4 rounded-lg bg-warn-bg px-3 py-2 text-[13px] text-warn-text">
+      We couldn’t sign you in from that link. If you were confirming your email, sign in below to carry on.
+    </p>
+  );
+}
 
 export default function Login() {
   const [state, action, pending] = useActionState(
@@ -28,6 +38,9 @@ export default function Login() {
           <Logo />
           <h1 className="mt-8 text-[28px] font-bold tracking-tight text-heading">Welcome back</h1>
           <p className="mt-1.5 text-sm text-body">Sign in with your email and password to view your timetable.</p>
+          <Suspense>
+            <LinkNotice />
+          </Suspense>
           <form action={action} className="mt-7 space-y-4">
             <div>
               <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-heading">Email address</label>
