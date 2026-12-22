@@ -2,6 +2,7 @@
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { inputCls, btnPrimaryCls } from "@/components/ui";
+import { ActionForm } from "@/components/action-form";
 import { supabaseServer } from "@/lib/supabase-server";
 import { createSemester, setSemesterStatus, setRuleEnabled, setRuleWeight } from "@/app/actions/semesters";
 
@@ -101,10 +102,10 @@ export default async function RegistrySettings() {
               })}
             </ul>
           )}
-          <form action={createSemester} className="flex gap-2">
+          <ActionForm action={createSemester} className="grid grid-cols-[1fr_auto] gap-2">
             <input name="name" required placeholder="2026/27 Semester 1" className={inputCls} />
             <button className={btnPrimaryCls}>New semester</button>
-          </form>
+          </ActionForm>
         </section>
 
         {active && (

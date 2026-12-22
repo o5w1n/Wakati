@@ -2,6 +2,7 @@ import Link from "next/link";
 import { Shell } from "@/components/shell";
 import { PageHeader, MetricCard, StatusBadge, Field } from "@/components/ui";
 import { inputCls, btnPrimaryCls, btnSecondaryCls } from "@/components/ui";
+import { ActionForm } from "@/components/action-form";
 import { supabaseServer } from "@/lib/supabase-server";
 import { setInstitutionStatus, updateInstitution } from "@/app/actions/admin";
 
@@ -20,13 +21,14 @@ export default async function InstitutionDetail({ params }: { params: Promise<{ 
     );
   }
 
+  const institutionId = u.id;
   async function activate() {
     "use server";
-    await setInstitutionStatus(u.id, "active");
+    await setInstitutionStatus(institutionId, "active");
   }
   async function suspend() {
     "use server";
-    await setInstitutionStatus(u.id, "suspended");
+    await setInstitutionStatus(institutionId, "suspended");
   }
 
   const { count: members } = await sb.from("profiles").select("id", { count: "exact", head: true }).eq("university_id", u.id);
@@ -80,7 +82,7 @@ export default async function InstitutionDetail({ params }: { params: Promise<{ 
       <div className="grid gap-3 lg:grid-cols-2">
         <section className="rounded-xl border border-cardline bg-card p-4">
           <div className="mb-4 text-sm font-medium text-heading">Institution settings</div>
-          <form action={updateInstitution} className="space-y-3">
+          <ActionForm action={updateInstitution} className="space-y-3">
             <input type="hidden" name="id" value={u.id} />
             <Field label="Name">
               <input name="name" defaultValue={u.name} className={inputCls} />
@@ -89,7 +91,7 @@ export default async function InstitutionDetail({ params }: { params: Promise<{ 
               <input name="domain" defaultValue={u.domain ?? ""} className={inputCls} />
             </Field>
             <button className={btnPrimaryCls}>Save changes</button>
-          </form>
+          </ActionForm>
         </section>
 
         <section className="rounded-xl border border-cardline bg-card p-4">
