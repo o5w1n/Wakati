@@ -25,7 +25,7 @@ export default function GetStarted() {
           </section>
           <section className="rounded-xl border border-cardline bg-card p-6 shadow-sm">
             <h2 className="text-[15px] font-bold text-heading">Have an invite token?</h2>
-            <p className="mt-1 text-[13px] text-body">If an admin sent you an email invite token, you can accept it after signing in.</p>
+            <p className="mt-1 text-[13px] text-body">If your Registry sent you an invite link or token, use it here.</p>
             <Link href="/signup" className="mt-4 inline-flex text-[13px] font-medium text-primary hover:underline">Accept invite token →</Link>
           </section>
         </div>

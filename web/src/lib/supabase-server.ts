@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 const anon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!;
@@ -38,6 +39,7 @@ export interface SessionProfile {
 }
 
 export async function currentProfile(): Promise<SessionProfile | null> {
+  await connection();
   const sb = await supabaseServer();
   const {
     data: { user },
@@ -47,15 +49,27 @@ export async function currentProfile(): Promise<SessionProfile | null> {
     .from("profiles")
     .select("id,email,university_id,role,full_name")
     .eq("id", user.id)
-    .single();
+    .maybeSingle();
   if (!data) {
     return {
       id: user.id,
       email: user.email ?? "",
       university_id: null,
       role: null,
-      full_name: null,
+      full_name: typeof user.user_metadata.full_name === "string" ? user.user_metadata.full_name : null,
     };
   }
   return data as SessionProfile;
+}
+
+export async function latestJoinRequest(userId: string) {
+  const sb = await supabaseServer();
+  const { data } = await sb
+    .from("join_requests")
+    .select("status")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  return data as { status: "pending" | "approved" | "rejected" } | null;
 }
