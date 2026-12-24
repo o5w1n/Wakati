@@ -141,7 +141,7 @@ def run_job(sb, job, time_limit):
     uni, sem = job["university_id"], job["semester_id"]
     problem, prefs = load(sb, uni, sem)
     have = versions(sb, sem)
-    editing = next((v for v in have if v["status"] == "draft"), have[0] if have else None)  # same choice as the editor page
+    editing = have[0] if have else None  # the newest version, as on the editor page
     live = next((v for v in have if v["status"] == "published"), None)
     locked = placements(sb, editing, locked=True)
     sb.table("solve_jobs").update({"progress": 15, "updated_at": now()}).eq("id", job["id"]).execute()
