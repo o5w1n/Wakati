@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { connection } from "next/server";
 import Link from "next/link";
 import { Shell } from "@/components/shell";
@@ -76,6 +77,8 @@ export default async function EditorPage() {
     };
   }
   const cohortNames = Object.fromEntries(cohorts.map((c) => [c.id, `${first(c.programmes)?.code ?? "Programme"} L${c.level}`]));
+  // The browser keeps the editor's state between visits, so it starts over when classes or rooms came or went.
+  const contents = createHash("sha256").update([...Object.keys(book.sessions), ...Object.keys(book.rooms)].sort().join()).digest("base64url");
   // Times are shown once for the week, from the first day that has each period.
   const times: Record<number, [string, string]> = {};
   for (const p of periods) times[p.period_index] ??= [p.start_time.slice(0, 5), p.end_time.slice(0, 5)];
@@ -83,7 +86,7 @@ export default async function EditorPage() {
   return (
     <Shell role="registry" active="/registry/editor">
       <EditorClient
-        key={`${version.id} ${version.status}`}
+        key={`${version.id} ${version.status} ${contents}`}
         semester={active.name}
         versionId={version.id}
         status={version.status}

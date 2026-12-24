@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Lock, LockOpen, Redo2, Search, Undo2, X } from "lucide-react";
 import { ActionForm } from "@/components/action-form";
 import { DAY_NAMES } from "@/components/timetable";
@@ -18,7 +19,7 @@ export interface ClassInfo {
   departments: string[];
 }
 /** One edit as [before, after] per class. Null means it was not on the timetable. */
-type Edit = { label: string; rows: [SavedPlacement | null, SavedPlacement | null][] };
+type Edit = { label: string; rows: [SavedPlacement | null, SavedPlacement | null][]; reason?: string };
 /** What is being placed: a class already on the grid, or one from the list. */
 type Moving = { session: string; from: SavedPlacement | null };
 type Blocked = { moving: Moving; option: SlotOption; swap: Edit | null };
@@ -30,6 +31,8 @@ const apply = (items: SavedPlacement[], rows: Edit["rows"]) => {
   const touched = new Set(rows.flatMap(([a, b]) => [a?.id, b?.id]));
   return [...items.filter((p) => !touched.has(p.id)), ...rows.flatMap(([, after]) => after ?? [])];
 };
+const fingerprint = (all: SavedPlacement[]) =>
+  all.map((p) => [p.id, p.day, p.start, p.room, p.locked, p.override || null].join()).sort().join(";");
 const invert = (e: Edit): Edit => ({ label: e.label, rows: e.rows.map(([a, b]) => [b, a]) });
 
 export function EditorClient({
@@ -69,6 +72,35 @@ export function EditorClient({
   const saved = useRef(initial);
   const queue = useRef(Promise.resolve());
   const round = useRef(0);
+
+  // Pages stay alive while hidden, so coming back can bring newer data for the same draft, or none at all.
+  const router = useRouter();
+  const visited = useRef(false);
+  useEffect(() => {
+    if (visited.current) router.refresh();
+    visited.current = true;
+  }, [router]);
+  const received = useRef({ data: initial, whileSaving: false });
+  useEffect(() => {
+    const r = received.current;
+    if (r.data === initial) return;
+    if (pending > 0) {
+      r.whileSaving = true;
+      return;
+    }
+    r.data = initial;
+    if (r.whileSaving) {
+      // Read before the last save finished, so it may be missing that change.
+      r.whileSaving = false;
+      router.refresh();
+    } else if (fingerprint(initial) !== fingerprint(saved.current)) {
+      saved.current = initial;
+      setItems(initial);
+      setPast([]);
+      setFuture([]);
+    }
+  }, [initial, pending, router]);
+
   const save = useCallback(
     (edit: Edit, action: string) => {
       setItems((all) => apply(all, edit.rows));
@@ -79,7 +111,7 @@ export function EditorClient({
         if (mine === round.current) {
           const put = edit.rows.flatMap(([, after]) => after ?? []);
           const remove = edit.rows.flatMap(([before, after]) => (before && !after ? [before.id] : []));
-          const res = await saveChanges(versionId, put, remove, action).catch(() => ({ error: "No connection, so the change was not saved. Try again." }));
+          const res = await saveChanges(versionId, put, remove, action, edit.reason).catch(() => ({ error: "No connection, so the change was not saved. Try again." }));
           if (res.error) {
             round.current++;
             setItems(saved.current);
@@ -190,12 +222,12 @@ export function EditorClient({
     const edit = editTo(moving, option, reason);
     const rest = items.filter((p) => p.id !== moving.from?.id);
     for (const i of option.clashes) edit.rows.push([rest[i], { ...rest[i], override: rest[i].override || reason }]);
-    commit({ ...edit, label: `Override: ${edit.label}` });
+    commit({ ...edit, label: `Override: ${edit.label}`, reason });
     setSelected({ session: moving.session, id: edit.rows[0][1]!.id });
   }
   function excuse(p: SavedPlacement, reason: string) {
     const ids = new Set(check.violations.filter((v) => v.placements.some((i) => items[i].id === p.id)).flatMap((v) => v.placements.map((i) => items[i].id)));
-    commit({ label: `Override: kept ${label(p.session)} at ${when(p.day, p.start)}`, rows: items.filter((i) => ids.has(i.id)).map((i) => [i, { ...i, override: i.override || reason }]) });
+    commit({ reason, label: `Override: kept ${label(p.session)} at ${when(p.day, p.start)}`, rows: items.filter((i) => ids.has(i.id)).map((i) => [i, { ...i, override: i.override || reason }]) });
   }
   function takeOff(p: SavedPlacement) {
     commit({ label: `Took ${label(p.session)} off ${when(p.day, p.start)}`, rows: [[p, null]] });
@@ -337,7 +369,8 @@ export function EditorClient({
           aria-label="Classes"
           className={cn("flex min-h-0 flex-col border-b border-cardline bg-page lg:border-b-0 lg:border-r", dragging?.from && "bg-lavender/50")}
           onDragOver={(e) => dragging?.from && e.preventDefault()}
-          onDrop={() => {
+          onDrop={(e) => {
+            e.preventDefault();
             if (dragging?.from) takeOff(dragging.from);
             // Taking it off removes the dragged block, so its dragend never fires.
             setDragging(null);
@@ -397,7 +430,8 @@ export function EditorClient({
                       e.preventDefault();
                       if (over !== o) setOver(o);
                     }}
-                    onDrop={() => {
+                    onDrop={(e) => {
+                      e.preventDefault();
                       if (dragging && o) land(dragging, o);
                       setDragging(null);
                       setOver(null);

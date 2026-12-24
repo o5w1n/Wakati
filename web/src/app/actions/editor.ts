@@ -65,9 +65,9 @@ const isText = (v: unknown, max: number) => typeof v === "string" && v.length <=
  * Saves one edit. Rows that change together are written in one statement, so a swap cannot half happen. Clashes are not checked again here; the editor asks for a
  * reason before it sends one, and publishing checks the whole timetable.
  */
-export async function saveChanges(versionId: string, put: SavedPlacement[], remove: string[], action: string): Promise<Result> {
+export async function saveChanges(versionId: string, put: SavedPlacement[], remove: string[], action: string, reason?: string): Promise<Result> {
   const valid =
-    isId(versionId) && isText(action, 300) && Array.isArray(put) && Array.isArray(remove) && put.length + remove.length > 0 && put.length + remove.length <= 200 &&
+    isId(versionId) && isText(action, 300) && (reason === undefined || isText(reason, 500)) && Array.isArray(put) && Array.isArray(remove) && put.length + remove.length > 0 && put.length + remove.length <= 200 &&
     remove.every(isId) &&
     put.every((p) => isId(p.id) && isId(p.session) && isId(p.room) && isPeriod(p.day) && p.day <= 7 && isPeriod(p.start) && typeof p.locked === "boolean" && (p.override == null || isText(p.override, 500)));
   if (!valid) return { error: "That change could not be read, so it was not saved." };
@@ -81,16 +81,26 @@ export async function saveChanges(versionId: string, put: SavedPlacement[], remo
   const ids = [...put.map((p) => p.id), ...remove];
   const sessions = [...new Set(put.map((p) => p.session))];
   const rooms = [...new Set(put.map((p) => p.room))];
-  const [old, knownSessions, knownRooms] = await Promise.all([
+  const [newest, old, knownSessions, knownRooms] = await Promise.all([
+    sb.from("timetable_versions").select("id").eq("semester_id", v.semester_id).order("created_at", { ascending: false }).limit(1),
     sb.from("placements").select(`version_id,${PLACEMENT_COLUMNS}`).in("id", ids),
     sb.from("sessions").select("id").eq("semester_id", v.semester_id).in("id", sessions),
     sb.from("rooms").select("id").eq("university_id", uni).in("id", rooms),
   ]);
-  if (old.error || knownSessions.error || knownRooms.error) return { error: "The change was not saved. Try again." };
+  if (newest.error || old.error || knownSessions.error || knownRooms.error) return { error: "The change was not saved. Try again." };
+  if ((newest.data as { id: string }[])[0]?.id !== versionId) {
+    return { error: "A newer version of this timetable has been made, so the change was not saved. Reload the page." };
+  }
   const before = (old.data ?? []) as unknown as (PlacementRow & { version_id: string })[];
   if (before.some((p) => p.version_id !== versionId) || knownSessions.data.length !== sessions.length || knownRooms.data.length !== rooms.length) {
     return { error: "This class or room is no longer in the semester. Reload the page." };
   }
+
+  // Logged first, so no change, and no override above all, can be saved without a record of it.
+  const { error: logError } = await sb.from("change_log").insert({
+    university_id: uni, version_id: versionId, actor: userId, action, before: before.map(fromRow), after: put, reason: reason ?? null,
+  });
+  if (logError) return { error: "The change was not saved. Try again." };
 
   if (put.length > 0) {
     const { error } = await sb.from("placements").upsert(put.map((p) => ({ ...toRow(p), university_id: uni, version_id: versionId })));
@@ -101,10 +111,6 @@ export async function saveChanges(versionId: string, put: SavedPlacement[], remo
     if (error) return { error: "The change was not saved. Try again." };
   }
 
-  await sb.from("change_log").insert({
-    university_id: uni, version_id: versionId, actor: userId, action, before: before.map(fromRow), after: put,
-    reason: put.find((p) => p.override)?.override ?? null,
-  });
   if (remove.length > 0 || before.length < put.length) await updateShare(sb, versionId, v.semester_id);
   return {};
 }
