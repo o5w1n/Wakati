@@ -1,50 +1,87 @@
-import Link from "next/link";
-import { Logo } from "@/components/brand";
+import type { Metadata } from "next";
+import { ClosingCta, SitePage } from "@/components/marketing/site";
 
-const PARTS: [string, string][] = [
-  ["Set up.", "Semester days and periods, rooms with capacity and type, lecturers (full-time and adjunct), courses, groups, cohorts and electives. Import from Excel or CSV, or copy last semester."],
-  ["Collect availability.", "A weekly grid in the same layout as the timetable. Lecturers mark each period available, preferred or unavailable, with an optional private reason. Quick buttons for “not Fridays” or “mornings only”."],
-  ["Check before generating.", "Wakati finds impossible inputs first: a course that needs 120 seats when your largest room holds 80, or a lecturer with fewer free periods than classes."],
-  ["Generate.", "Cross-listed courses, theory and practical sessions, groups, electives, locked sessions and lecturers still to be confirmed are all handled. You get a quality score."],
-  ["Explain.", "Every unplaced class comes with the specific reason it could not fit."],
-  ["Edit.", "Drag and drop with live colour checking, lock sessions you are happy with, undo and redo, and find the best alternative slot for a class."],
-  ["Publish.", "Draft, under review, published. Compare any two versions and see which classes moved."],
-  ["Day to day.", "Lecturers cancel a class for a day. Registry finds rooms for emergency classes. Anyone can check free rooms."],
-  ["Exams.", "Exam periods, room capacity for exams, invigilators, and the same checking and publishing flow."],
-  ["Export.", "PDF and Excel in the layout your students already know."],
+export const metadata: Metadata = {
+  title: "Features",
+  description: "What Wakati does, in the order a Registry uses it: import, availability, generation, editing, review, publishing and export.",
+};
+
+const PARTS = [
+  {
+    id: "setup",
+    title: "Set up the semester",
+    body: "Your lecturers, rooms and courses are entered once and kept. Each semester adds its own periods, classes and elective choices.",
+    points: ["CSV templates with errors reported by file and line", "Rooms with capacity and type, so practicals land in labs", "Cross-listed courses, groups, theory and practical classes", "Blocked periods for institution-wide events"],
+  },
+  {
+    id: "availability",
+    title: "Collect availability",
+    body: "Lecturers fill in the week before anything is generated, so the first draft already respects it.",
+    points: ["Available, preferred or unavailable for every period", "Mark a whole day off in one click", "The generator never breaks Unavailable, and uses Preferred where it can"],
+  },
+  {
+    id: "generate",
+    title: "Check, then generate",
+    body: "A pre-check finds inputs that can never work, such as a class of 120 when your largest room seats 80. Then the solver builds a draft.",
+    points: ["No lecturer, room or cohort in two places at once", "Two-period classes stay two periods", "Fewer long gaps, better spread across the week, sensible room sizes", "Each class it cannot place is listed with what stood in the way"],
+  },
+  {
+    id: "edit",
+    title: "Edit by hand",
+    body: "The draft is a starting point. Move what you know better about.",
+    points: ["Drag a class to another day or period", "A clash is marked in red with the rule it breaks", "Override a rule only by giving a reason", "Lock classes so the next generation leaves them alone"],
+  },
+  {
+    id: "publish",
+    title: "Review and publish",
+    body: "A version moves from draft to under review to published. Publishing runs the clash check again.",
+    points: ["A version with unexplained clashes cannot be published", "Version history for each semester", "Everyone in the institution gets a notice in Wakati"],
+  },
+  {
+    id: "share",
+    title: "Share and export",
+    body: "Lecturers and students sign in and see their own week, on a phone or a computer.",
+    points: ["Personal timetables for lecturers and students", "Any room's timetable, searchable by day and time", "CSV export of the whole grid, per lecturer or per room"],
+  },
 ];
 
 export default function Features() {
   return (
-    <div className="min-h-svh bg-page">
-      <header className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <Logo />
-        <nav className="hidden items-center gap-7 text-sm text-body md:flex" aria-label="Primary">
-          <Link href="/about" className="transition-colors hover:text-heading">About</Link>
-          <Link href="/features" className="font-medium text-heading">Features</Link>
-          <Link href="/for-institutions" className="transition-colors hover:text-heading">For institutions</Link>
-        </nav>
-        <Link href="/get-started" className="btn-press inline-flex h-9 items-center rounded-lg bg-sidebar px-4 text-[13px] font-semibold text-white hover:opacity-90">
-          Get started
-        </Link>
-      </header>
-      <main className="mx-auto max-w-6xl px-6 py-12">
-        <h1 className="max-w-xl text-3xl font-bold tracking-tight text-heading">What Wakati does, in the order you use it</h1>
-        <p className="mt-2 max-w-xl text-[14px] text-body">Each part works on the same saved data, so you enter your lecturers, rooms and courses once.</p>
-        <div className="mt-8 grid gap-4 md:grid-cols-2">
-          {PARTS.map(([t, d]) => (
-            <div key={t} className="rounded-xl border border-cardline bg-card p-5">
-              <div className="text-[15px] font-bold text-heading">{t}</div>
-              <p className="mt-1.5 text-[13px] leading-relaxed text-body">{d}</p>
-            </div>
-          ))}
+    <SitePage current="/features">
+      <div className="mx-auto max-w-6xl px-5 pb-20 pt-14 sm:px-6">
+        <h1 className="max-w-2xl text-[36px] font-bold leading-tight tracking-tight text-heading md:text-[48px]">
+          What Wakati does, in the order you use it
+        </h1>
+        <div className="mt-12 grid gap-10 md:grid-cols-[220px_1fr]">
+          <nav aria-label="On this page" className="hidden md:block">
+            <ul className="sticky top-24 space-y-2 border-l border-rule text-[14px]">
+              {PARTS.map((p) => (
+                <li key={p.id}>
+                  <a href={`#${p.id}`} className="-ml-px block border-l-2 border-transparent pl-4 hover:border-primary hover:text-heading">
+                    {p.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div className="divide-y divide-cardline">
+            {PARTS.map((p) => (
+              <section key={p.id} id={p.id} className="reveal py-10 first:pt-0">
+                <h2 className="text-2xl font-bold tracking-tight text-heading">{p.title}</h2>
+                <p className="mt-2 max-w-xl text-[15px] leading-relaxed">{p.body}</p>
+                <ul className="mt-5 grid gap-3 sm:grid-cols-2">
+                  {p.points.map((t) => (
+                    <li key={t} className="border-l-2 border-rule pl-3 text-[14px] leading-snug text-heading">
+                      {t}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+          </div>
         </div>
-        <div className="py-10 text-center">
-          <Link href="/create-institution" className="btn-press inline-flex h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-white hover:bg-primary-hover">
-            Create your institution
-          </Link>
-        </div>
-      </main>
-    </div>
+      </div>
+      <ClosingCta title="See it with your own courses" body="Create your institution and import your data to generate a first draft." />
+    </SitePage>
   );
 }

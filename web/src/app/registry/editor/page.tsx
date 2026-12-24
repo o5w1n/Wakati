@@ -1,6 +1,6 @@
 import { connection } from "next/server";
 import { Shell } from "@/components/shell";
-import { PageHeader, StatusBadge, EmptyState } from "@/components/ui";
+import { PageHeader, EmptyState } from "@/components/ui";
 import { supabaseServer } from "@/lib/supabase-server";
 import { EditorClient } from "./editor-client";
 import { createDraftVersion } from "@/app/actions/editor";
@@ -159,7 +159,7 @@ export default async function EditorPage() {
     );
 
   return (
-    <Shell role="registry" active="/registry/editor" title="Timetable Editor">
+    <Shell role="registry" active="/registry/editor">
       {!draft || !rules ? (
         <>
           <PageHeader
@@ -184,13 +184,11 @@ export default async function EditorPage() {
         />
       )}
       {vers.length > 1 && (
-        <p className="mt-3 text-xs text-muted">
-          Other versions:{" "}
-          {vers.slice(1).map((v) => `${v.status} (${new Date(v.created_at).toLocaleDateString()})`).join(" · ")} — compare
-          and restore from Review & Publish.
+        <p className="mt-10 text-xs text-muted">
+          Earlier versions:{" "}
+          {vers.slice(1).map((v) => `${v.status} (${new Date(v.created_at).toLocaleDateString()})`).join(" · ")}
         </p>
       )}
-      {draft && <StatusBadge tone="warn">Unplaced sessions never publish silently</StatusBadge>}
     </Shell>
   );
 }

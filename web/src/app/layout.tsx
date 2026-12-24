@@ -1,17 +1,21 @@
-﻿import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Inter, Schibsted_Grotesk } from "next/font/google";
 import "./globals.css";
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+});
+
+const schibsted = Schibsted_Grotesk({
+  variable: "--font-schibsted",
+  subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "Wakati — Timetabling Platform",
+  title: { default: "Wakati: university timetabling", template: "%s · Wakati" },
   description:
-    "Generate and view clash-free timetables by course, department, level, cohort, and location.",
+    "Build a university semester timetable with no lecturer, room or student clashes, edit it by hand, and publish it to lecturers and students.",
 };
 
 export const viewport: Viewport = {
@@ -19,15 +23,12 @@ export const viewport: Viewport = {
   initialScale: 1,
   viewportFit: "cover",
   interactiveWidget: "resizes-content",
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f6f7fd" },
-    { media: "(prefers-color-scheme: dark)", color: "#141b34" },
-  ],
+  themeColor: "#f5f6f9",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${inter.variable} h-full antialiased`}>
+    <html lang="en" className={`${inter.variable} ${schibsted.variable} h-full antialiased`}>
       <body className="min-h-full flex flex-col bg-page text-body">{children}</body>
     </html>
   );

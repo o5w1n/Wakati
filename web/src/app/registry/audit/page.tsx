@@ -34,7 +34,7 @@ export default async function RegistryAudit() {
 
   return (
     <Shell role="registry" active="/registry/audit">
-      <PageHeader title="Audit Log" sub={`Every change${sem ? ` to ${sem.name}` : ""}, kept for at least a year. Overrides always carry a reason.`} />
+      <PageHeader title="Audit Log" sub={`Every change${sem ? ` to ${sem.name}` : ""}. Overrides carry a reason.`} />
       {rows.length === 0 ? (
         <p className="border border-dashed border-cardline bg-card p-6 text-center text-[13px] text-muted">
           No changes logged yet. Edits in the editor write here automatically.

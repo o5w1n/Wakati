@@ -49,13 +49,6 @@ export function EditorClient({
   const [dragId, setDragId] = useState<string | null>(null);
   const [hoverId, setHoverId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
-  const [range, setRange] = useState("Mon – Fri");
-  const [prog, setProg] = useState("All Programmes");
-  const [level, setLevel] = useState("All Levels");
-  const [dept, setDept] = useState("All Departments");
-  const [showElectives, setShowElectives] = useState(true);
-  const [showPractical, setShowPractical] = useState(true);
-  const [showGroups, setShowGroups] = useState(true);
   const [saving, setSaving] = useState(false);
   const [savedTick, setSavedTick] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
@@ -122,38 +115,31 @@ export function EditorClient({
         .includes(search.toLowerCase())
     )
       return false;
-    if (!showElectives && p.component.toLowerCase().includes("elect"))
-      return false;
-    if (!showPractical && p.component.toLowerCase().includes("pract"))
-      return false;
-    if (!showGroups && p.component.toLowerCase().includes("group"))
-      return false;
     return true;
   };
 
-  function placementAt(day: number, period: number) {
-    return (
-      items.find(
-        (p) => p.day === day && p.startPeriod === period && visible(p),
-      ) ?? null
-    );
-  }
-  function coveredBy(day: number, period: number) {
-    return (
-      items.find(
-        (p) =>
-          p.day === day &&
-          p.startPeriod < period &&
-          period < p.startPeriod + p.length &&
-          visible(p),
-      ) ?? null
-    );
-  }
+  // Classes that run at the same time go in separate lanes of the day's column, so none is hidden.
+  const columns = days.map((day) => {
+    const lanes: number[] = [];
+    const blocks = items
+      .filter((p) => p.day === day && visible(p) && gridPeriods.some((g) => g.index === p.startPeriod))
+      .sort((a, b) => a.startPeriod - b.startPeriod)
+      .map((p) => {
+        const free = lanes.findIndex((end) => end <= p.startPeriod);
+        const lane = free === -1 ? lanes.length : free;
+        lanes[lane] = p.startPeriod + p.length;
+        return { p, lane, row: gridPeriods.findIndex((g) => g.index === p.startPeriod) };
+      });
+    return { day, lanes: Math.max(1, lanes.length), blocks };
+  });
+  const template = `104px ${columns.map((c) => `minmax(${c.lanes * 124}px, ${c.lanes}fr)`).join(" ")}`;
+  const hovered = hoverId ? items.find((p) => p.id === hoverId) : null;
 
   async function dropOn(day: number, period: number) {
     if (!dragId) return;
     const p = items.find((i) => i.id === dragId);
     if (!p || p.locked) return;
+    if (p.day === day && p.startPeriod === period) return setDragId(null);
     const before = { ...p };
     setItems((prev) =>
       prev.map((i) =>
@@ -164,8 +150,12 @@ export function EditorClient({
     );
     setDragId(null);
     setSaving(true);
+    setSaveError("");
     const res = await movePlacement(dragId, day, period, p.roomId);
-    if (!res.error)
+    if (res.error) {
+      setItems((prev) => prev.map((i) => (i.id === before.id ? before : i)));
+      setSaveError("That move was not saved. Try again.");
+    } else
       await logChange(versionId, "move", before, {
         ...before,
         day,
@@ -186,55 +176,13 @@ export function EditorClient({
   const selected = items.find((i) => i.id === selectedId) ?? null;
   const badCount = Object.values(statuses).filter((s) => s === "bad").length;
 
-  const Toggle = ({
-    on,
-    onClick,
-    label,
-  }: {
-    on: boolean;
-    onClick: () => void;
-    label: string;
-  }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      className="flex items-center justify-between py-1 text-[13px] text-heading"
-      aria-pressed={on}
-    >
-      <span>{label}</span>
-      <span
-        className={cn(
-          "relative h-5 w-9 rounded-full transition-colors duration-150 ease",
-          on ? "bg-primary" : "bg-cardline",
-        )}
-        aria-hidden
-      >
-        <span
-          className={cn(
-            "absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform duration-[160ms] ease-[var(--ease-out)] motion-reduce:transition-none",
-            on ? "translate-x-4" : "translate-x-0",
-          )}
-        />
-      </span>
-    </button>
-  );
-
   return (
-    <div className="-m-6 md:-m-8">
+    <div className="-mx-4 -my-5 md:-mx-8 md:-my-7">
       {/* top bar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-cardline bg-card px-6 py-3">
         <h1 className="mr-4 text-[17px] font-bold text-heading">
           Timetable Editor
         </h1>
-        <select
-          value={range}
-          onChange={(e) => setRange(e.target.value)}
-          aria-label="Day range"
-          className="h-9 rounded-lg border border-cardline bg-card px-2.5 text-[13px] text-heading outline-none focus:border-primary"
-        >
-          <option>Mon – Fri</option>
-          <option>Mon – Sat</option>
-        </select>
         <div className="relative">
           <Search
             size={15}
@@ -259,6 +207,11 @@ export function EditorClient({
               Saved.
             </span>
           )}
+          {saveError && !overrideOpen && (
+            <span className="text-xs font-medium text-bad-text" role="alert">
+              {saveError}
+            </span>
+          )}
           {badCount > 0 && (
             <Pill tone="bad">
               {badCount} clash{badCount === 1 ? "" : "es"}
@@ -271,189 +224,121 @@ export function EditorClient({
           >
             <Lock size={14} aria-hidden /> Lock
           </button>
-          <button
-            className={`${btnPrimaryCls} !h-9`}
-            onClick={() => {
-              if (badCount === 0) return flashSaved();
-              if (!selected || statuses[selected.id] !== "bad")
-                setSelectedId(items.find((i) => statuses[i.id] === "bad")!.id);
-              setSaveError("");
-              setOverrideOpen(true);
-            }}
-          >
-            Save
-          </button>
+          {badCount > 0 ? (
+            <button
+              className={`${btnPrimaryCls} !h-9`}
+              onClick={() => {
+                if (!selected || statuses[selected.id] !== "bad")
+                  setSelectedId(items.find((i) => statuses[i.id] === "bad")!.id);
+                setSaveError("");
+                setOverrideOpen(true);
+              }}
+            >
+              Override with a reason
+            </button>
+          ) : (
+            <span className="text-xs text-muted">Moves save as you make them</span>
+          )}
         </div>
       </div>
 
       <div className="flex gap-4 p-6">
-        {/* filter panel */}
-        <aside className="hidden w-52 shrink-0 rounded-xl border border-cardline bg-card p-4 lg:block">
-          <label className="mb-1 block text-xs font-medium text-heading">
-            Programme
-          </label>
-          <select
-            value={prog}
-            onChange={(e) => setProg(e.target.value)}
-            className="mb-3 h-9 w-full rounded-lg border border-cardline bg-card px-2 text-[13px] text-heading outline-none focus:border-primary"
-          >
-            <option>All Programmes</option>
-          </select>
-          <label className="mb-1 block text-xs font-medium text-heading">
-            Level
-          </label>
-          <select
-            value={level}
-            onChange={(e) => setLevel(e.target.value)}
-            className="mb-3 h-9 w-full rounded-lg border border-cardline bg-card px-2 text-[13px] text-heading outline-none focus:border-primary"
-          >
-            <option>All Levels</option>
-          </select>
-          <label className="mb-1 block text-xs font-medium text-heading">
-            Department
-          </label>
-          <select
-            value={dept}
-            onChange={(e) => setDept(e.target.value)}
-            className="mb-3 h-9 w-full rounded-lg border border-cardline bg-card px-2 text-[13px] text-heading outline-none focus:border-primary"
-          >
-            <option>All Departments</option>
-          </select>
-          <div className="mt-1 space-y-0.5 border-t border-cardline pt-2">
-            <Toggle
-              on={showElectives}
-              onClick={() => setShowElectives((v) => !v)}
-              label="Show Electives"
-            />
-            <Toggle
-              on={showPractical}
-              onClick={() => setShowPractical((v) => !v)}
-              label="Show Practical"
-            />
-            <Toggle
-              on={showGroups}
-              onClick={() => setShowGroups((v) => !v)}
-              label="Show Groups"
-            />
-          </div>
-          <button
-            className={`${btnSecondaryCls} mt-4 w-full !border-cardline !text-heading`}
-          >
-            <Search size={14} aria-hidden /> Find a Slot
-          </button>
-        </aside>
-
         {/* grid */}
         <div className="min-w-0 flex-1">
           <div className="tt-scroll overflow-auto rounded-xl border border-cardline bg-card">
-            <table className="w-full min-w-[760px] border-collapse">
-              <thead>
-                <tr>
-                  <th className="w-28 px-3 py-2.5" />
-                  {days.map((d) => (
-                    <th
-                      key={d}
-                      className="px-2 py-2.5 text-left text-[13px] font-semibold text-heading"
-                    >
-                      {DAY_NAMES[d] ?? `Day ${d}`}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {gridPeriods.map((gp) => (
-                  <tr key={gp.index}>
-                    <td className="whitespace-nowrap px-3 py-2 align-top text-[12px] font-medium text-body">
-                      {gp.label}
-                    </td>
-                    {days.map((d) => {
-                      if (coveredBy(d, gp.index)) return null;
-                      const p = placementAt(d, gp.index);
-                      if (!p) {
-                        return (
-                          <td
-                            key={d}
-                            className={cn(
-                              "p-1 align-top",
-                              dragId && "bg-primary/5",
-                            )}
-                            onDragOver={(e) => {
-                              if (dragId) e.preventDefault();
-                            }}
-                            onDrop={() => dropOn(d, gp.index)}
-                          >
-                            <div className="flex min-h-[88px] items-center justify-center text-muted">
-                              <span aria-hidden>–</span>
-                            </div>
-                          </td>
-                        );
-                      }
-                      const st = statuses[p.id] ?? "ok";
-                      const rowspan = Math.min(
-                        p.length,
-                        gridPeriods.length -
-                          gridPeriods.findIndex((g) => g.index === gp.index),
-                      );
-                      const gs = {
+            <div
+              className="grid min-w-max lg:min-w-full"
+              style={{ gridTemplateColumns: template, gridTemplateRows: `36px repeat(${gridPeriods.length}, minmax(56px, auto))` }}
+            >
+              <div className="border-b border-rule" />
+              {columns.map((c, ci) => (
+                <div
+                  key={c.day}
+                  style={{ gridColumn: ci + 2 }}
+                  className="row-start-1 border-b border-l border-b-rule border-l-cardline px-2 py-2 text-[13px] font-semibold text-heading"
+                >
+                  {DAY_NAMES[c.day] ?? `Day ${c.day}`}
+                </div>
+              ))}
+              {gridPeriods.map((gp, pi) => (
+                <div
+                  key={gp.index}
+                  style={{ gridRow: pi + 2 }}
+                  className="col-start-1 whitespace-nowrap border-b border-cardline px-3 py-2 text-[12px] font-medium tabular-nums text-body"
+                >
+                  {gp.label}
+                </div>
+              ))}
+              {gridPeriods.map((gp, pi) =>
+                columns.map((c, ci) => (
+                  <div
+                    key={`${c.day}:${gp.index}`}
+                    style={{ gridRow: pi + 2, gridColumn: ci + 2 }}
+                    className={cn("border-b border-l border-cardline", dragId && "bg-lavender/40")}
+                    onDragOver={(ev) => {
+                      if (dragId) ev.preventDefault();
+                    }}
+                    onDrop={() => dropOn(c.day, gp.index)}
+                  />
+                )),
+              )}
+              {columns.map((c, ci) =>
+                c.blocks.map(({ p, lane, row }) => (
+                  <div
+                    key={p.id}
+                    draggable={!p.locked}
+                    onDragStart={(ev) => {
+                      ev.dataTransfer.setData("text/plain", p.id);
+                      // Changing the block under the pointer during dragstart can cancel the drag.
+                      window.setTimeout(() => setDragId(p.id), 0);
+                    }}
+                    onDragEnd={() => setDragId(null)}
+                    onMouseEnter={() => setHoverId(p.id)}
+                    onMouseLeave={() => setHoverId((h) => (h === p.id ? null : h))}
+                    onFocus={() => setHoverId(p.id)}
+                    onBlur={() => setHoverId((h) => (h === p.id ? null : h))}
+                    style={{
+                      gridColumn: ci + 2,
+                      gridRow: `${row + 2} / span ${Math.min(p.length, gridPeriods.length - row)}`,
+                      width: `${100 / c.lanes}%`,
+                      marginLeft: `${(100 / c.lanes) * lane}%`,
+                    }}
+                    className={cn(
+                      "relative z-10 min-w-0 p-1",
+                      !p.locked && "cursor-grab",
+                      dragId === p.id && "opacity-60",
+                      // While dragging, blocks let the drop through to the period underneath.
+                      dragId && "pointer-events-none",
+                    )}
+                  >
+                    <TimetableCell
+                      session={{
                         id: p.id,
-                        courseCodes:
-                          p.courses.length ? p.courses : [p.sessionKey],
+                        courseCodes: p.courses.length ? p.courses : [p.sessionKey],
                         title: p.title,
                         lecturer: p.lecturer,
                         room: p.roomCode,
                         locked: p.locked,
-                      };
-                      const hov =
-                        hoverId === p.id && (st === "bad" || st === "warn");
-                      return (
-                        <td
-                          key={d}
-                          rowSpan={rowspan > 1 ? rowspan : undefined}
-                          className="relative p-1 align-top"
-                          onDragOver={(e) => {
-                            if (dragId) e.preventDefault();
-                          }}
-                          onDrop={() => dropOn(d, gp.index)}
-                        >
-                          <div
-                            draggable={!p.locked}
-                            onDragStart={() => setDragId(p.id)}
-                            onDragEnd={() => setDragId(null)}
-                            onMouseEnter={() => setHoverId(p.id)}
-                            onMouseLeave={() =>
-                              setHoverId((h) => (h === p.id ? null : h))
-                            }
-                            className={
-                              dragId === p.id ? "opacity-60" : "cursor-grab"
-                            }
-                          >
-                            <TimetableCell
-                              session={gs}
-                              status={st}
-                              reason={reasons[p.id]}
-                              selected={selectedId === p.id}
-                              onClick={() => setSelectedId(p.id)}
-                            />
-                          </div>
-                          {hov && (
-                            <ClashPopover
-                              tone={st === "bad" ? "bad" : "warn"}
-                              title={
-                                st === "bad" ? "Hard clash" : "Fits, but check"
-                              }
-                              reason={reasons[p.id] ?? ""}
-                            />
-                          )}
-                        </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      }}
+                      status={statuses[p.id] ?? "ok"}
+                      reason={reasons[p.id]}
+                      selected={selectedId === p.id}
+                      onClick={() => setSelectedId(p.id)}
+                    />
+                    {hovered?.id === p.id && (statuses[p.id] === "bad" || statuses[p.id] === "warn") && (
+                      <ClashPopover
+                        tone={statuses[p.id] === "bad" ? "bad" : "warn"}
+                        title={statuses[p.id] === "bad" ? "Hard clash" : "Overridden"}
+                        reason={reasons[p.id] ?? ""}
+                      />
+                    )}
+                  </div>
+                )),
+              )}
+            </div>
           </div>
           <p className="mt-2 hidden text-xs text-muted lg:block">
-            {DAY_FULL[days[0]]}–{DAY_FULL[days[days.length - 1]]} · {range} ·
+            {DAY_FULL[days[0]]}–{DAY_FULL[days[days.length - 1]]} ·
             drag a block to move it, hover a red cell for the reason.
           </p>
         </div>

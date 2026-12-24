@@ -26,7 +26,7 @@ export default async function StudentHome() {
   }
   const { data: profile } = await sb.from("profiles").select("university_id,student_id,full_name").eq("id", user.id).single();
   const prof = profile as { university_id: string; student_id: string | null; full_name: string | null } | null;
-  const firstName = prof?.full_name?.split(" ")[0] ?? "Ama";
+  const firstName = prof?.full_name?.split(" ")[0] ?? "there";
   if (!prof?.student_id) {
     return (
       <Shell role="student" active="/student">

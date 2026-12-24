@@ -24,14 +24,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rules, solve  # noqa: E402
 
 def need(name):
-    v = os.environ.get(name)
+    v = (os.environ.get(name) or "").strip().strip('"').strip("'")
     if not v:
         print(f"missing env {name}", file=sys.stderr); sys.exit(1)
     return v
 
 def sb_client():
     from supabase import create_client
-    return create_client(need("SUPABASE_URL"), need("SUPABASE_SERVICE_ROLE_KEY"))
+    url, key = need("SUPABASE_URL"), need("SUPABASE_SERVICE_ROLE_KEY")
+    if key.startswith("sb_publishable_"):  # it connects, but sees no jobs, so the worker would wait forever
+        sys.exit("SUPABASE_SERVICE_ROLE_KEY holds the publishable key. Use the secret key, which starts with sb_secret_.")
+    return create_client(url, key)
 
 ORDER = {"session_courses": "session_id", "cohort_courses": "cohort_id", "elective_choices": "student_id",
          "lecturer_availability": "lecturer_id", "semester_rules": "rule_id"}

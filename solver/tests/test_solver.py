@@ -1,6 +1,7 @@
 """Run: wenv/Scripts/python.exe -m unittest discover -s solver/tests   (stdlib only, needs ortools)"""
 import json, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -233,6 +234,11 @@ class Worker(unittest.TestCase):
         db = fake_db(fail=("insert", "change_log"))
         self.assertEqual(self.run_job(db)["status"], "failed")
         self.assertEqual(db.t["timetable_versions"], [])
+
+    def test_the_publishable_key_is_refused(self):
+        with mock.patch.dict("os.environ", {"SUPABASE_URL": "http://x", "SUPABASE_SERVICE_ROLE_KEY": "sb_publishable_x"}):
+            with self.assertRaisesRegex(SystemExit, "secret key"):
+                worker.sb_client()
 
     def test_a_job_left_running_by_a_stopped_worker_is_failed(self):
         old = {"id": "old", "status": "running", "created_at": "0", "updated_at": "2020-01-01T00:00:00+00:00", "semester_id": "s", "university_id": "u"}

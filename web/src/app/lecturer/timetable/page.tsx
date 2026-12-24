@@ -1,9 +1,7 @@
 import { connection } from "next/server";
 import { Shell } from "@/components/shell";
 import { PageHeader, StatusBadge, EmptyState } from "@/components/ui";
-import { btnSecondaryCls } from "@/components/ui";
 import { TimetableGrid, type GridDay, type GridPeriod } from "@/components/timetable";
-import { Download } from "lucide-react";
 import { supabaseServer } from "@/lib/supabase-server";
 
 export const instant = false;
@@ -94,6 +92,8 @@ export default async function LecturerTimetable() {
           tags: ["Theory"],
           lecturer: "You",
           room: room?.code ?? "?",
+          span: len,
+          covered: j > 0,
         };
       }
     }
@@ -104,7 +104,6 @@ export default async function LecturerTimetable() {
       <PageHeader
         title="My Timetable"
         sub={`${sem.name} · ${sessIds.length} sessions`}
-        actions={<button className={btnSecondaryCls}><Download size={15} /> PDF / Excel</button>}
       />
       <div className="mb-3"><StatusBadge tone="ok">Published — {sem.name}</StatusBadge></div>
       <TimetableGrid days={gridDays} periods={periodObjs} />

@@ -13,6 +13,8 @@ export interface GridSession {
   room: string;
   locked?: boolean;
   span?: number;
+  /** A later period of a class whose first cell already spans it. */
+  covered?: boolean;
 }
 
 export interface GridDay {
@@ -73,7 +75,7 @@ export function TimetableGrid({
               </td>
               {days.map((d) => {
                 const s = d.slots[pi] ?? null;
-                if (s && (s as any).__covered) return null;
+                if (s?.covered) return null;
                 const st = (s && statuses?.[s.id]) || (s ? "ok" : "empty");
                 const span = s?.span && s.span > 1 ? s.span : undefined;
                 return (
@@ -150,7 +152,7 @@ export function TimetableCell({
         status === "warn" && "border-warn-text/25 bg-warn-bg hover:brightness-[0.99]",
         status === "bad" && "border-bad-text/25 bg-bad-bg hover:brightness-[0.99]",
         status === "empty" && "border-cardline bg-card hover:bg-page",
-        selected && "outline outline-2 outline-offset-1 outline-primary"
+        selected && "outline outline-2 outline-offset-1 outline-heading"
       )}
     >
       <span className="truncate pr-4 text-[12px] font-bold leading-tight text-heading">
