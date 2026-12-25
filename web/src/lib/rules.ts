@@ -36,6 +36,14 @@ export interface RuleData {
   unavailable: [string, number, number][];
   /** [day, period, room or null for every room] */
   blocked: [number, number, string | null][];
+  /** [lecturer, day, period]. Only the editor's suggestions use this and prefs. */
+  preferred?: [string, number, number][];
+  /** Preference rules that are switched on. */
+  prefs?: Record<string, RulePref>;
+}
+export interface RulePref {
+  weight: number;
+  limit?: number | null;
 }
 export interface RulePlacement {
   session: string;
@@ -61,6 +69,10 @@ export interface RuleBook {
   unavailable: string[];
   blocked: string[];
   clashes: Record<string, Record<string, StudentClash>>;
+  /** session -> cohorts with someone in it */
+  cohorts: Record<string, string[]>;
+  preferred: string[];
+  prefs: Record<string, RulePref>;
 }
 
 const words = (s: string) => s.replaceAll("_", " ");
@@ -122,6 +134,9 @@ export function buildRuleBook(data: RuleData): RuleBook {
     unavailable: data.unavailable.map(([who, d, p]) => slotKey(d, p, who)),
     blocked: data.blocked.map(([d, p, r]) => slotKey(d, p, r)),
     clashes,
+    cohorts: Object.fromEntries(people.map((p) => [p.id, [...p.cohorts]])),
+    preferred: (data.preferred ?? []).map(([who, d, p]) => slotKey(d, p, who)),
+    prefs: data.prefs ?? {},
   };
 }
 
@@ -189,6 +204,100 @@ export function checkRules(book: RuleBook, placements: RulePlacement[]) {
     else if (idx.length < s.times) unplaced.push({ session: s.id, missing: s.times - idx.length });
   }
   return { violations, overridden, unplaced };
+}
+
+export interface SlotOption {
+  day: number;
+  start: number;
+  room: string;
+  /** Hard rules this would break. Empty means the class fits. */
+  problems: string[];
+  /** Indexes into `others` of the classes it would clash with. */
+  clashes: number[];
+  /** Preferences it goes against, and how much they weigh together. */
+  notes: string[];
+  cost: number;
+}
+
+/**
+ * What would happen if a class started in each period of the week, with `others` staying where they are.
+ * It keeps `room` where that works, and otherwise takes the smallest free room that fits.
+ */
+export function slotOptions(book: RuleBook, others: RulePlacement[], session: string, room: string | null): SlotOption[] {
+  const s = book.sessions[session];
+  const fitting = Object.values(book.rooms)
+    .filter((r) => r.active !== false && r.capacity >= s.expected && (s.roomType === "any" || r.type === s.roomType))
+    .sort((a, b) => a.capacity - b.capacity);
+  const fallback = room ?? fitting[0]?.id ?? Object.keys(book.rooms)[0];
+  if (!fallback) return [];
+  const blocked = new Set(book.blocked);
+  const at = new Map<string, number[]>();
+  others.forEach((p, i) => {
+    for (let q = p.start; q < p.start + (book.sessions[p.session]?.length ?? 1); q++) {
+      const k = slotKey(p.day, q);
+      at.set(k, [...(at.get(k) ?? []), i]);
+    }
+  });
+
+  return Object.entries(book.days).flatMap(([d, starts]) => {
+    const day = Number(d);
+    const today = others.filter((p) => p.day === day);
+    return starts.map((start): SlotOption => {
+      const periods = Array.from({ length: s.length }, (_, j) => start + j);
+      const near = [...new Set(periods.flatMap((q) => at.get(slotKey(day, q)) ?? []))];
+      const free = (r: RuleRoom) => !near.some((i) => others[i].room === r.id) && !periods.some((q) => blocked.has(slotKey(day, q, r.id)));
+      const pick = (fitting.find((r) => r.id === room && free(r)) ?? fitting.find(free))?.id ?? fallback;
+      const candidate = { session, day, start, room: pick };
+      const broken = checkRules(book, [candidate, ...near.map((i) => others[i])]).violations.filter((v) => v.placements.includes(0));
+      const clashes = [...new Set(broken.flatMap((v) => v.placements))].filter((i) => i > 0).map((i) => near[i - 1]);
+      const against = broken.length > 0 ? [] : brokenPreferences(book, today, candidate);
+      return {
+        day, start, room: pick, clashes,
+        problems: broken.map((v) => v.message),
+        notes: against.map((a) => a.note),
+        cost: against.reduce((sum, a) => sum + a.weight, 0),
+      };
+    });
+  });
+}
+
+/** The preferences that depend on where one class sits. The solver also weighs P3, P4, P8 and P9. */
+function brokenPreferences(book: RuleBook, today: RulePlacement[], c: RulePlacement) {
+  const s = book.sessions[c.session];
+  const spans = (p: RulePlacement) => Array.from({ length: book.sessions[p.session].length }, (_, j) => p.start + j);
+  const periods = spans(c);
+  const out: { note: string; weight: number }[] = [];
+  const add = (rule: string, note: string) => {
+    const weight = book.prefs[rule]?.weight ?? 0;
+    if (weight > 0) out.push({ note, weight });
+  };
+
+  if (s.lecturer) {
+    const mine = book.preferred.filter((k) => k.endsWith(`:${s.lecturer}`));
+    if (mine.length > 0 && !periods.every((q) => mine.includes(slotKey(c.day, q, s.lecturer)))) add("P1", `Not one of ${s.lecturerName}'s preferred times.`);
+    const teaching = new Set([...periods, ...today.filter((p) => book.sessions[p.session].lecturer === s.lecturer).flatMap(spans)]);
+    let from = periods[0];
+    let to = periods[periods.length - 1];
+    while (teaching.has(from - 1)) from--;
+    while (teaching.has(to + 1)) to++;
+    const limit = book.prefs.P6?.limit || 3;
+    if (to - from + 1 > limit) add("P6", `${s.lecturerName} would teach ${to - from + 1} periods in a row.`);
+  }
+  const sameCourse = today.find(
+    (p) => p.session === c.session || (book.clashes[c.session]?.[p.session] && book.sessions[p.session].courses.some((x) => s.courses.includes(x)))
+  );
+  if (sameCourse) add("P2", `${book.sessions[sameCourse.session].name} is already on this day.`);
+  const cohortLimit = book.prefs.P5?.limit || 6;
+  const longest = Math.max(
+    0,
+    ...book.cohorts[c.session].map(
+      (co) => new Set([...periods, ...today.filter((p) => book.cohorts[p.session].includes(co)).flatMap(spans)]).size
+    )
+  );
+  if (longest > cohortLimit) add("P5", `Its students would have ${longest} periods that day.`);
+  const day = book.days[c.day];
+  if (periods[0] === day[0] || periods[periods.length - 1] === day[day.length - 1]) add("P7", "Uses the first or last period of the day.");
+  return out;
 }
 
 /** fatal: nothing can be generated. warnings: these classes will be left out or are tight. */

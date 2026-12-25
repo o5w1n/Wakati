@@ -1,8 +1,7 @@
 import { connection } from "next/server";
 import Link from "next/link";
-import { Search, Bell } from "lucide-react";
 import { Shell } from "@/components/shell";
-import { Pill, inputCls } from "@/components/ui";
+import { Pill } from "@/components/ui";
 import { btnSecondaryCls } from "@/components/ui";
 import { supabaseServer } from "@/lib/supabase-server";
 
@@ -40,13 +39,6 @@ export default async function Institutions() {
     <Shell role="superadmin" active="/admin">
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <h1 className="text-[22px] font-bold tracking-tight text-heading">Institutions</h1>
-        <div className="relative ml-auto">
-          <Search size={15} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
-          <input placeholder="Search institutions..." aria-label="Search institutions"
-            className={`${inputCls} !w-56 pl-8`} />
-        </div>
-        <span className="text-body" aria-label="Notifications"><Bell size={18} /></span>
-        <span className="grid h-8 w-8 place-items-center rounded-full bg-primary text-xs font-semibold text-white">SA</span>
       </div>
 
       {list.length === 0 ? (

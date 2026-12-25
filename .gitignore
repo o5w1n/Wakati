@@ -4,3 +4,4 @@ graphify-out/
 .agents
 skills-lock.json
 tasks/
+__pycache__/

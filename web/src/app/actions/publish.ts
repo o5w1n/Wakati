@@ -9,8 +9,10 @@ export async function setVersionStatus(versionId: string, status: "draft" | "rev
   // Publishing has to go through publishVersion, which checks for clashes first.
   if (status !== "draft" && status !== "review") return { error: "Use Publish to publish a version." };
   const sb = await supabaseServer();
-  const { error } = await sb.from("timetable_versions").update({ status }).eq("id", versionId);
+  // A published version stays as it is; the editor changes a copy of it.
+  const { data, error } = await sb.from("timetable_versions").update({ status }).eq("id", versionId).neq("status", "published").select("id");
   if (error) return { error: error.message };
+  if (data.length === 0) return { error: "This version is published, so its status can’t be changed." };
   revalidatePath("/registry/publish");
   revalidatePath("/registry/editor");
   return {};

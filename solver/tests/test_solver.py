@@ -1,6 +1,7 @@
 """Run: wenv/Scripts/python.exe -m unittest discover -s solver/tests   (stdlib only, needs ortools)"""
 import json, sys, tempfile, unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
@@ -223,6 +224,13 @@ class Worker(unittest.TestCase):
         kept = next(p for p in new if p["session_id"] == "s2")
         self.assertEqual((kept["start_period"], kept["locked"], kept["override_reason"]), (2, True, "agreed"))
 
+    def test_locks_come_from_the_newest_version(self):
+        def version(i, status): return {"id": i, "status": status, "created_at": i, "semester_id": "s", "university_id": "u"}
+        def lock(v, start): return {"id": v + "x", "version_id": v, "session_id": "s2", "day_of_week": 1, "start_period": start, "room_id": "r1", "locked": True, "override_reason": None, "university_id": "u"}
+        db = fake_db(timetable_versions=[version("1", "draft"), version("2", "published")], placements=[lock("1", 1), lock("2", 3)])
+        self.run_job(db)
+        self.assertEqual([p["start_period"] for p in db.t["placements"] if p["version_id"] not in "12" and p["session_id"] == "s2"], [3])
+
     def test_a_published_timetable_stays_visible(self):
         for extra in ({}, {"periods": []}):  # a successful run and a failed one
             db = fake_db(timetable_versions=[{"id": "v0", "status": "published", "created_at": "1", "semester_id": "s", "university_id": "u"}], **extra)
@@ -233,6 +241,11 @@ class Worker(unittest.TestCase):
         db = fake_db(fail=("insert", "change_log"))
         self.assertEqual(self.run_job(db)["status"], "failed")
         self.assertEqual(db.t["timetable_versions"], [])
+
+    def test_the_publishable_key_is_refused(self):
+        with mock.patch.dict("os.environ", {"SUPABASE_URL": "http://x", "SUPABASE_SERVICE_ROLE_KEY": "sb_publishable_x"}):
+            with self.assertRaisesRegex(SystemExit, "secret key"):
+                worker.sb_client()
 
     def test_a_job_left_running_by_a_stopped_worker_is_failed(self):
         old = {"id": "old", "status": "running", "created_at": "0", "updated_at": "2020-01-01T00:00:00+00:00", "semester_id": "s", "university_id": "u"}

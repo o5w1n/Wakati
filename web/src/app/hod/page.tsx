@@ -57,7 +57,7 @@ export default async function HodHome() {
           <div className="divide-y divide-line">
             <div className="flex items-center justify-between px-4 py-3 text-[13px]">
               <span>{missing} lecturers haven't submitted availability</span>
-              <Link href="/hod/availability" className="shrink-0 text-primary hover:underline">Remind →</Link>
+              <Link href="/hod/availability" className="shrink-0 text-primary hover:underline">View →</Link>
             </div>
             {(tba ?? 0) > 0 && (
               <div className="flex items-center justify-between px-4 py-3 text-[13px]">

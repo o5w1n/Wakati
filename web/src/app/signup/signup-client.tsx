@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Eye, EyeOff, KeyRound, Lock, Mail, User } from "lucide-react";
 import { Logo } from "@/components/brand";
+import { AuthAside } from "@/components/auth-aside";
 import { btnPrimaryCls, btnSecondaryCls, inputCls, inputWithIconCls } from "@/components/ui";
 import { acceptInvite, signOut } from "@/app/actions/auth";
 import { createAccount, errorMessage } from "@/lib/account";
@@ -258,26 +259,7 @@ export default function SignupClient({
         </div>
       </div>
 
-      <div className="relative hidden overflow-hidden bg-gradient-to-br from-sidebar via-[#1a2440] to-primary/80 md:block" aria-hidden>
-        <div
-          className="absolute inset-0 opacity-20"
-          style={{
-            backgroundImage:
-              "radial-gradient(circle at 20% 20%, #fff 0, transparent 25%), radial-gradient(circle at 80% 30%, #fff 0, transparent 20%), radial-gradient(circle at 40% 80%, #fff 0, transparent 30%)",
-          }}
-        />
-        <div className="absolute inset-x-10 bottom-12 rounded-2xl border border-white/15 bg-white/10 p-6 text-white backdrop-blur-sm">
-          <div className="text-lg font-bold">Get started with Wakati</div>
-          <p className="mt-1 text-sm text-white/80">
-            One account connects you to your university’s live timetable, room availability, and schedule updates.
-          </p>
-          <ul className="mt-3 space-y-1.5 text-sm text-white/85">
-            <li>• Registry: register your institution &amp; generate timetables</li>
-            <li>• HODs &amp; Lecturers: submit availability &amp; view teaching schedules</li>
-            <li>• Students: view your cohort, courses &amp; free rooms</li>
-          </ul>
-        </div>
-      </div>
+      <AuthAside title="One account for your timetable." body="Join your university with a code or invite, or set it up if you are the Registry." />
     </div>
   );
 }

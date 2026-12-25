@@ -1,431 +1,137 @@
 import Link from "next/link";
-import { Check } from "lucide-react";
-import { Logo } from "@/components/brand";
-
-const POINTS = [
-  "Two-hour classes stay two hours",
-  "No lecturer, room or student group booked twice",
-  "A plain-language reason for anything it cannot place",
-];
-
-const WHAT = [
-  [
-    "Builds the whole timetable",
-    "Add your courses, lecturers and rooms. Wakati places every session so that no lecturer, room or student group is in two places at once, across every programme and level.",
-  ],
-  [
-    "Keeps two-hour classes whole",
-    "Class length is a requirement, not a hope. A two-period class gets two consecutive periods, with the break kept inside it, or Wakati tells you why it could not.",
-  ],
-  [
-    "Explains what it cannot place",
-    "No vague error codes. You get a sentence: “No lab is free for two periods when all CS 300 students and Dr Mensah are free.” Then you decide what to change.",
-  ],
-  [
-    "Starts from lecturer availability",
-    "Lecturers mark when they are available, preferred or unavailable before anything is generated. The first draft already fits, so you are not fixing it by hand afterwards.",
-  ],
-  [
-    "Fits electives into fewer slots",
-    "Two Level 400 electives can share a slot when no student takes both. Wakati reads who chose what, so electives stop taking up the whole week and core classes get room.",
-  ],
-  [
-    "Edit by dragging",
-    "Move a class to another slot or room. Green means it fits, amber means it breaks a preference, red means it breaks a rule. Hover to see which rule and why.",
-  ],
-];
+import { Plus } from "lucide-react";
+import { ClosingCta, Section, SitePage, ctaCls, quietCls } from "@/components/marketing/site";
+import { ExampleWeek } from "@/components/marketing/week";
+import { TryAMove } from "@/components/marketing/try-a-move";
 
 const STEPS = [
-  [
-    "Set up once.",
-    "Add your lecturers, rooms, courses and groups. They stay saved. Next semester, you start from what you already have.",
-  ],
-  [
-    "Collect availability.",
-    "Open a window and lecturers fill in a weekly grid. You see who has submitted and who has not.",
-  ],
-  [
-    "Generate and review.",
-    "Wakati checks your inputs first, then builds the timetable. You get a quality score and a list of anything it could not place.",
-  ],
-  [
-    "Publish.",
-    "Review, adjust, then publish. Students and lecturers see their own timetables straight away, on a phone or a computer.",
-  ],
+  ["Set up once", "Import lecturers, rooms, courses, cohorts and classes from CSV files. A bad row is reported by file and line."],
+  ["Collect availability", "Each lecturer marks every period of the week as available, preferred or unavailable."],
+  ["Generate", "Wakati checks your data for impossible inputs, then builds a draft and lists anything it could not place."],
+  ["Adjust", "Drag classes where you want them. A clash is marked with its reason, and you can lock what should not move."],
+  ["Publish", "The draft goes to review, gets a final clash check, and then reaches lecturers and students."],
 ];
 
-const AFTER = [
-  [
-    "A lecturer cancels a class.",
-    "They do it in Wakati, with a reason. The room shows as free for that day, and the students in that class are told.",
-  ],
-  [
-    "An emergency class comes up.",
-    "Registry picks a date and time and sees every room that is free. Wakati also shows whether the lecturer and the students are free, so you do not find the clash afterwards.",
-  ],
-  [
-    "Anyone can see which rooms are free.",
-    "Students and lecturers can check a room for a given period. They cannot book it, and the page says so.",
-  ],
-  [
-    "Every change is on record.",
-    "After publishing, each change is saved with who made it, when and why. You can compare two versions and see exactly which classes moved.",
-  ],
-];
-
-const WHO = [
-  [
-    "Registry and timetable offices",
-    "Set up the semester, generate, edit and publish. Find rooms for emergency classes. See every cohort, lecturer and room.",
-  ],
-  [
-    "Lecturers",
-    "Set your availability once a semester. See your own timetable and any room’s timetable. Cancel a class when you cannot teach it.",
-  ],
-  [
-    "Students",
-    "See your timetable for your programme, electives and group only. Check which rooms are free. Open it on a phone without eating your data.",
-  ],
-];
+const PEOPLE = [
+  ["Registry", "Runs the semester", ["Imports the data and generates drafts", "Edits, locks and publishes", "Sees which electives share students", "Exports the timetable as CSV for Excel"]],
+  ["Lecturers and HODs", "Teach and review", ["Lecturers mark when they can teach", "Lecturers see their own week", "HODs view the timetable by course, level or cohort", "Both can look up what is in any room"]],
+  ["Students", "Go to class", ["See the classes for their cohort and electives", "Look up any room's timetable", "Get a notice when a new timetable is published", "Sign up with a code from the Registry"]],
+] as const;
 
 const FAQS = [
-  [
-    "Can we import what we already have?",
-    "Yes. Lecturers, rooms, courses and student electives import from Excel or CSV. If a row has a problem, you are told which row and what is wrong.",
-  ],
-  [
-    "What if a full timetable is not possible?",
-    "Wakati places as much as it can and lists every class it could not place, with the reason for each. Nothing is silently dropped.",
-  ],
-  [
-    "Can we change the timetable after publishing?",
-    "Yes. Every change is saved as a new version with a reason, and the affected students and lecturers are notified.",
-  ],
-  [
-    "Can students or lecturers book rooms?",
-    "No. They can see which rooms are free for a period. Only Registry can schedule a room for an extra class.",
-  ],
-  [
-    "Does it work on phones?",
-    "Student and lecturer views do, and they are kept small for slow connections. The timetable editor is for desktop.",
-  ],
-  [
-    "How is student data used?",
-    "Only to build and show timetables. Wakati follows Ghana’s Data Protection Act, 2012 (Act 843).",
-  ],
-  [
-    "Does it replace our student portal?",
-    "No. Wakati reads from and shows timetables in your portal where it can connect, and works as its own web page where it cannot.",
-  ],
+  ["Can we import what we already have?", "Yes, as CSV, which Excel can save from any sheet. If a row has a problem, you are told which file and line."],
+  ["What if everything cannot fit?", "Wakati places as many classes as it can and lists each one it left out, with what stood in the way. You decide what to change."],
+  ["Can we change the timetable after publishing?", "Yes. Lock what should stay, generate a new draft, adjust it and publish that. Each draft is a new version, and earlier ones stay in the history."],
+  ["Can one university see another's data?", "No. Each institution has its own people, rooms and timetables, and the database enforces that separation."],
+  ["Does it do exam timetables?", "Not yet. Wakati builds weekly lecture timetables."],
+  ["Does it connect to our student portal?", "Not yet. Lecturers and students sign in to Wakati directly, and data comes in by CSV import."],
 ];
-
-function Section({
-  eyebrow,
-  title,
-  children,
-}: {
-  eyebrow?: string;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="py-12">
-      {eyebrow && (
-        <p className="text-[13px] font-semibold uppercase tracking-wide text-primary">
-          {eyebrow}
-        </p>
-      )}
-      <h2 className="mt-1 max-w-xl text-2xl font-bold tracking-tight text-heading">
-        {title}
-      </h2>
-      <div className="mt-5">{children}</div>
-    </section>
-  );
-}
 
 export default function Landing() {
   return (
-    <div className="min-h-svh bg-page">
-      <header className="mx-auto flex h-16 max-w-6xl items-center justify-between px-6">
-        <Logo />
-        <nav
-          className="hidden items-center gap-7 text-sm text-body md:flex"
-          aria-label="Primary"
-        >
-          <Link href="/about" className="transition-colors hover:text-heading">
-            About
-          </Link>
-          <Link
-            href="/features"
-            className="transition-colors hover:text-heading"
-          >
-            Features
-          </Link>
-          <Link
-            href="/for-institutions"
-            className="transition-colors hover:text-heading"
-          >
-            For institutions
-          </Link>
-        </nav>
-        <div className="flex items-center gap-3">
-          <Link href="/login" className="text-sm text-body hover:text-heading">
-            Sign in
-          </Link>
-          <Link
-            href="/get-started"
-            className="btn-press inline-flex h-9 items-center rounded-lg bg-sidebar px-4 text-[13px] font-semibold text-white hover:opacity-90"
-          >
-            Get started
-          </Link>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-6xl px-6">
-        <section className="grid items-center gap-10 py-14 md:grid-cols-2 md:py-20">
+    <SitePage>
+      <div className="mx-auto max-w-6xl px-5 pb-16 pt-12 sm:px-6 md:pt-20">
+        <div className="grid items-end gap-6 md:grid-cols-[1.35fr_1fr] md:gap-12">
+          <h1 className="text-[36px] font-bold leading-[1.05] tracking-[-0.02em] text-heading md:text-[60px]">
+            The semester timetable, without the clashes.
+          </h1>
           <div>
-            <p className="text-[13px] font-semibold uppercase tracking-wide text-primary">
-              For university registries and timetable offices
+            <p className="text-[16px] leading-relaxed">
+              Wakati places your university&rsquo;s classes around lecturers, rooms and students. Your Registry checks
+              the draft, moves what it wants, and publishes.
             </p>
-            <h1 className="mt-2 text-[40px] font-bold leading-[1.08] tracking-tight text-heading md:text-[52px]">
-              A clash-free semester timetable, built in minutes.
-            </h1>
-            <p className="mt-4 max-w-md text-[15px] leading-relaxed text-body">
-              Wakati places every class using your courses, lecturers and rooms,
-              and checks every rule as it goes. When something cannot fit, it
-              tells you exactly why.
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
-              <Link
-                href="/create-institution"
-                className="btn-press inline-flex h-11 items-center gap-2 rounded-lg bg-primary px-5 text-sm font-semibold text-white hover:bg-primary-hover"
-              >
-                Create your institution
-              </Link>
-              <Link
-                href="/features"
-                className="text-sm font-medium text-primary hover:underline"
-              >
-                See how it works
-              </Link>
-            </div>
-            <ul className="mt-5 space-y-2.5">
-              {POINTS.map((c) => (
-                <li
-                  key={c}
-                  className="flex items-center gap-2.5 text-sm text-heading"
-                >
-                  <span
-                    className="grid h-5 w-5 place-items-center rounded-full bg-primary"
-                    aria-hidden
-                  >
-                    <Check size={12} strokeWidth={3} className="text-white" />
-                  </span>
-                  {c}
-                </li>
-              ))}
-            </ul>
-          </div>
-          <div
-            className="relative hidden overflow-visible md:block"
-            aria-hidden
-          >
-            <div className="absolute -left-10 top-1/2 h-[420px] w-[420px] -translate-y-1/2 rounded-full bg-lavender/70" />
-            <div className="relative ml-16 h-[420px] overflow-hidden rounded-l-3xl bg-gradient-to-br from-sidebar via-sidebar to-primary">
-              <svg
-                viewBox="0 0 400 420"
-                className="absolute inset-0 h-full w-full text-white/25"
-                fill="currentColor"
-                aria-hidden
-              >
-                <rect x="120" y="80" width="180" height="340" rx="4" />
-                <rect
-                  x="40"
-                  y="160"
-                  width="80"
-                  height="260"
-                  rx="4"
-                  opacity="0.7"
-                />
-                <rect
-                  x="300"
-                  y="160"
-                  width="80"
-                  height="260"
-                  rx="4"
-                  opacity="0.7"
-                />
-              </svg>
-              <div className="absolute bottom-6 left-6 right-6 text-white">
-                <p className="text-sm font-semibold">
-                  Academic City University
-                </p>
-                <p className="text-xs text-white/70">Timetabled with Wakati</p>
-              </div>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <Link href="/create-institution" className={ctaCls}>Create your institution</Link>
+              <a href="#try" className={quietCls}>Try moving a class</a>
             </div>
           </div>
-        </section>
-
-        <Section title="Hand-built timetables fail in the same few places">
-          <div className="max-w-2xl space-y-3 text-[14px] leading-relaxed text-body">
-            <p>
-              Most registries still place classes one at a time in a
-              spreadsheet. Nothing checks the work as it grows, so clashes turn
-              up in the first week of teaching.
-            </p>
-            <p>
-              When no clean two-hour block can be found, a two-hour class is
-              quietly cut to one. Lecturers’ availability is collected by phone
-              and forgotten by the time the grid is built. And one room change
-              can mean redoing half the week.
-            </p>
-            <p className="font-medium text-heading">
-              Wakati takes over the part that is slow and easy to get wrong, and
-              leaves the decisions with you.
-            </p>
-          </div>
-        </Section>
-
-        <Section title="Everything between your course list and a published timetable">
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {WHAT.map(([t, d]) => (
-              <div
-                key={t}
-                className="rounded-xl border border-cardline bg-card p-5"
-              >
-                <div className="text-[15px] font-bold text-heading">{t}</div>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-body">
-                  {d}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Section>
-
-        <Section title="From setup to published in four steps">
-          <ol className="grid gap-4 md:grid-cols-2">
-            {STEPS.map(([t, d], i) => (
-              <li
-                key={t}
-                className="rounded-xl border border-cardline bg-card p-5"
-              >
-                <div className="text-[13px] font-semibold text-primary">
-                  Step {i + 1}
-                </div>
-                <div className="mt-0.5 text-[15px] font-bold text-heading">
-                  {t}
-                </div>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-body">
-                  {d}
-                </p>
-              </li>
-            ))}
-          </ol>
-        </Section>
-
-        <Section title="The timetable keeps working after week one">
-          <div className="grid gap-4 md:grid-cols-2">
-            {AFTER.map(([t, d]) => (
-              <div
-                key={t}
-                className="rounded-xl border border-cardline bg-card p-5"
-              >
-                <div className="text-[15px] font-bold text-heading">{t}</div>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-body">
-                  {d}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Section>
-
-        <Section title="One system, three views">
-          <div className="grid gap-4 md:grid-cols-3">
-            {WHO.map(([t, d]) => (
-              <div
-                key={t}
-                className="rounded-xl border border-cardline bg-card p-5"
-              >
-                <div className="text-[15px] font-bold text-heading">{t}</div>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-body">
-                  {d}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Section>
-
-        <Section title="Exam timetables from the same data">
-          <p className="max-w-2xl text-[14px] leading-relaxed text-body">
-            You have already entered the courses, rooms and student
-            registrations. Wakati uses them to build the exam timetable too: no
-            student with two papers in one period, no room or invigilator booked
-            twice, large exams split across rooms where needed.
-          </p>
-        </Section>
-
-        <Section title="Built for more than one university">
-          <p className="max-w-2xl text-[14px] leading-relaxed text-body">
-            Each institution has its own days, periods, rooms and people, kept
-            apart from every other institution on Wakati. One institution can
-            never see another’s data.
-          </p>
-        </Section>
-
-        <Section title="Frequently asked questions">
-          <div className="grid gap-4 md:grid-cols-2">
-            {FAQS.map(([q, a]) => (
-              <div
-                key={q}
-                className="rounded-xl border border-cardline bg-card p-5"
-              >
-                <div className="text-[14px] font-bold text-heading">{q}</div>
-                <p className="mt-1.5 text-[13px] leading-relaxed text-body">
-                  {a}
-                </p>
-              </div>
-            ))}
-          </div>
-        </Section>
-
-        <section className="py-12 text-center">
-          <h2 className="text-2xl font-bold tracking-tight text-heading">
-            See your own timetable built
-          </h2>
-          <p className="mx-auto mt-2 max-w-md text-[14px] text-body">
-            Create your institution, import your data and generate a first
-            draft. If something cannot be placed, you will know why.
-          </p>
-          <Link
-            href="/create-institution"
-            className="btn-press mt-5 inline-flex h-11 items-center rounded-lg bg-primary px-5 text-sm font-semibold text-white hover:bg-primary-hover"
-          >
-            Create your institution
-          </Link>
-        </section>
-      </main>
-
-      <footer className="border-t border-cardline">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-5 text-[13px] text-body">
-          <span className="font-medium text-heading">
-            Wakati: timetabling for universities.
-          </span>
-          <nav className="flex flex-wrap gap-4" aria-label="Footer">
-            <Link href="/about" className="hover:text-heading">
-              About
-            </Link>
-            <Link href="/features" className="hover:text-heading">
-              Features
-            </Link>
-            <Link href="/for-institutions" className="hover:text-heading">
-              For institutions
-            </Link>
-            <Link href="/login" className="hover:text-heading">
-              Contact
-            </Link>
-          </nav>
         </div>
-      </footer>
-    </div>
+        <div className="mt-12">
+          <ExampleWeek />
+        </div>
+      </div>
+
+      <div id="try">
+        <Section
+          tinted
+          title="Move a class. Wakati says what breaks."
+          lead="Drag a block, or select one and then choose a time. This runs the same rule check the app runs before it lets you publish."
+        >
+          <TryAMove />
+        </Section>
+      </div>
+
+      <Section title="A semester, from course list to published week">
+        <ol className="grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-5">
+          {STEPS.map(([t, d], i) => (
+            <li key={t} className="border-t-2 border-heading pt-4">
+              <span className="text-[13px] font-semibold tabular-nums text-primary">{i + 1}</span>
+              <h3 className="mt-1 text-[16px] font-bold text-heading">{t}</h3>
+              <p className="mt-2 text-[14px] leading-relaxed">{d}</p>
+            </li>
+          ))}
+        </ol>
+      </Section>
+
+      <Section
+        tinted
+        title="Electives share a slot only when no student takes both"
+        lead="Keeping every elective apart uses up the week. Wakati reads who chose what, so it can run two at once when that is safe and keep them apart when it is not."
+      >
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="rounded-xl border border-cardline bg-page p-5">
+            <div className="grid grid-cols-2 gap-2 text-[13px] font-semibold text-heading">
+              <span className="rounded-md border border-[#ebd0a3] bg-[#fbeedb] px-3 py-3">Machine Learning</span>
+              <span className="rounded-md border border-[#dfbfd3] bg-[#f4e4ef] px-3 py-3">Cryptography</span>
+            </div>
+            <p className="mt-3 text-[14px]"><strong className="text-heading">0 students take both.</strong> Same period, two rooms, two lecturers.</p>
+          </div>
+          <div className="rounded-xl border border-cardline bg-page p-5">
+            <div className="grid gap-2 text-[13px] font-semibold text-heading">
+              <span className="rounded-md border border-[#bac5ee] bg-[#e3e8fb] px-3 py-1.5">Data Mining</span>
+              <span className="rounded-md border border-[#aed6c9] bg-[#ddf0ea] px-3 py-1.5">Cloud Computing</span>
+            </div>
+            <p className="mt-3 text-[14px]"><strong className="text-heading">12 students take both.</strong> Different periods, so nobody has to choose.</p>
+          </div>
+        </div>
+      </Section>
+
+      <Section title="The same timetable, three ways in">
+        <div className="divide-y divide-cardline border-y border-cardline">
+          {PEOPLE.map(([who, does, items]) => (
+            <div key={who} className="grid gap-4 py-7 md:grid-cols-[280px_1fr]">
+              <div>
+                <h3 className="text-[18px] font-bold text-heading">{who}</h3>
+                <p className="text-[14px] text-muted">{does}</p>
+              </div>
+              <ul className="grid gap-x-8 gap-y-2 text-[14px] text-heading sm:grid-cols-2">
+                {items.map((t) => (
+                  <li key={t}>{t}</li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section tinted title="Questions a Registry asks first">
+        <div className="max-w-3xl divide-y divide-cardline border-y border-cardline">
+          {FAQS.map(([q, a]) => (
+            <details key={q} className="group">
+              <summary className="flex list-none items-center justify-between gap-4 py-4 text-[15px] font-semibold text-heading [&::-webkit-details-marker]:hidden">
+                {q}
+                <Plus size={18} aria-hidden className="shrink-0 text-muted transition-transform duration-200 group-open:rotate-45 motion-reduce:transition-none" />
+              </summary>
+              <p className="pb-4 pr-8 text-[14px] leading-relaxed">{a}</p>
+            </details>
+          ))}
+        </div>
+      </Section>
+
+      <ClosingCta
+        title="Try it on last semester's data"
+        body="Create your institution, import your courses and rooms, and generate a draft. Then compare it with the week you built by hand."
+      />
+    </SitePage>
   );
 }

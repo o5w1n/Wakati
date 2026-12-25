@@ -4,7 +4,7 @@ import { buildRuleBook, type RuleBook, type RulePlacement } from "@/lib/rules";
 type Page = PromiseLike<{ data: unknown; error: { message: string } | null }>;
 
 /** Supabase returns at most 1000 rows at a time; a missed page here would mean missed clashes. */
-async function all<T>(page: (from: number, to: number) => Page): Promise<T[]> {
+export async function all<T>(page: (from: number, to: number) => Page): Promise<T[]> {
   const out: T[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await page(from, from + 999);
@@ -24,7 +24,7 @@ export async function loadRuleBook(sb: SupabaseClient, universityId: string, sem
   const slot = "day_of_week,period_index";
   type Slot = { day_of_week: number; period_index: number };
 
-  const [rooms, sessions, sessionCourses, courses, cohortCourses, students, choices, availability, blocked, periods, lecturers] = await Promise.all([
+  const [rooms, sessions, sessionCourses, courses, cohortCourses, students, choices, availability, blocked, periods, lecturers, rules] = await Promise.all([
     all<{ id: string; code: string; capacity: number; type: string; active: boolean }>(uni("rooms", "id,code,capacity,type,active", "id")),
     all<{
       id: string; session_key: string; length_periods: number; times_per_week: number; required_room_type: string;
@@ -39,6 +39,7 @@ export async function loadRuleBook(sb: SupabaseClient, universityId: string, sem
     all<Slot & { room_id: string | null }>(sem("blocked_slots", `${slot},room_id`, "id")),
     all<Slot>(sem("periods", slot, "id")),
     all<{ id: string; name: string }>(uni("lecturers", "id,name", "id")),
+    all<{ rule_id: string; enabled: boolean; weight: number; params: Record<string, number> | null }>(sem("semester_rules", "rule_id,enabled,weight,params", "rule_id")),
   ]);
 
   const group = <T,>(rows: T[], key: (r: T) => string, value: (r: T) => string) => {
@@ -63,12 +64,41 @@ export async function loadRuleBook(sb: SupabaseClient, universityId: string, sem
     students: Object.entries(choicesOf).map(([id, cs]) => ({ cohort: cohortOf.get(id) ?? null, courses: cs })),
     unavailable: availability.filter((a) => a.status === "unavailable").map((a) => [a.lecturer_id, a.day_of_week, a.period_index]),
     blocked: blocked.map((b) => [b.day_of_week, b.period_index, b.room_id]),
+    preferred: availability.filter((a) => a.status === "preferred").map((a) => [a.lecturer_id, a.day_of_week, a.period_index]),
+    prefs: Object.fromEntries(
+      rules
+        .filter((r) => r.rule_id.startsWith("P") && r.enabled)
+        .map((r) => [r.rule_id, { weight: r.weight, limit: r.params?.max_periods_per_day ?? r.params?.max_consecutive }])
+    ),
   });
 }
 
-export async function loadPlacements(sb: SupabaseClient, versionId: string): Promise<RulePlacement[]> {
-  const rows = await all<{ session_id: string; day_of_week: number; start_period: number; room_id: string; override_reason: string | null }>((from, to) =>
-    sb.from("placements").select("session_id,day_of_week,start_period,room_id,override_reason").eq("version_id", versionId).order("id").range(from, to)
-  );
-  return rows.map((p) => ({ session: p.session_id, day: p.day_of_week, start: p.start_period, room: p.room_id, override: p.override_reason }));
+/** A placement as the editor holds and saves it. */
+export interface SavedPlacement extends RulePlacement {
+  id: string;
+  locked: boolean;
 }
+
+export async function loadPlacements(sb: SupabaseClient, versionId: string): Promise<SavedPlacement[]> {
+  const rows = await all<PlacementRow>((from, to) =>
+    sb.from("placements").select(PLACEMENT_COLUMNS).eq("version_id", versionId).order("id").range(from, to)
+  );
+  return rows.map(fromRow);
+}
+
+export const PLACEMENT_COLUMNS = "id,session_id,day_of_week,start_period,room_id,locked,override_reason";
+export interface PlacementRow {
+  id: string;
+  session_id: string;
+  day_of_week: number;
+  start_period: number;
+  room_id: string;
+  locked: boolean;
+  override_reason: string | null;
+}
+export const fromRow = (p: PlacementRow): SavedPlacement => ({
+  id: p.id, session: p.session_id, day: p.day_of_week, start: p.start_period, room: p.room_id, locked: p.locked, override: p.override_reason,
+});
+export const toRow = (p: SavedPlacement): PlacementRow => ({
+  id: p.id, session_id: p.session, day_of_week: p.day, start_period: p.start, room_id: p.room, locked: p.locked, override_reason: p.override || null,
+});

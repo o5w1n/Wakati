@@ -1,7 +1,7 @@
-﻿import {
+import {
   LayoutDashboard, Database, GitFork, CalendarCheck, Zap, PencilRuler,
   Send, Users, ScrollText, Bell, Download, Settings, Home, CalendarDays,
-  DoorOpen, Building2, SlidersHorizontal, ChevronDown, LogOut, Search,
+  DoorOpen, Building2, SlidersHorizontal, LogOut, Search, Menu,
 } from "lucide-react";
 import Link from "next/link";
 import { Logo } from "@/components/brand";
@@ -10,57 +10,139 @@ import { signOut } from "@/app/actions/auth";
 
 export type Role = "registry" | "lecturer" | "student" | "superadmin" | "hod";
 
-const NAV: Record<Role, { href: string; label: string; icon: React.ElementType }[]> = {
+type Item = { href: string; label: string; icon: React.ElementType };
+type Group = { label?: string; items: Item[] };
+
+const NAV: Record<Role, Group[]> = {
   registry: [
-    { href: "/registry", label: "Dashboard", icon: LayoutDashboard },
-    { href: "/registry/master", label: "Master Data", icon: Database },
-    { href: "/registry/timetable", label: "Timetable", icon: CalendarDays },
-    { href: "/registry/generate", label: "Generate", icon: Zap },
-    { href: "/registry/editor", label: "Editor", icon: PencilRuler },
-    { href: "/registry/publish", label: "Review & Publish", icon: Send },
-    { href: "/registry/electives", label: "Elective Overlap", icon: GitFork },
-    { href: "/registry/availability", label: "Availability", icon: CalendarCheck },
-    { href: "/registry/members", label: "Members & Access", icon: Users },
-    { href: "/registry/audit", label: "Audit Log", icon: ScrollText },
-    { href: "/registry/notifications", label: "Notifications", icon: Bell },
-    { href: "/registry/exports", label: "Exports", icon: Download },
-    { href: "/registry/settings", label: "Settings", icon: Settings },
+    { items: [{ href: "/registry", label: "Dashboard", icon: LayoutDashboard }] },
+    {
+      label: "Prepare",
+      items: [
+        { href: "/registry/master", label: "Master data", icon: Database },
+        { href: "/registry/availability", label: "Availability", icon: CalendarCheck },
+        { href: "/registry/electives", label: "Elective overlap", icon: GitFork },
+      ],
+    },
+    {
+      label: "Build",
+      items: [
+        { href: "/registry/generate", label: "Generate", icon: Zap },
+        { href: "/registry/editor", label: "Editor", icon: PencilRuler },
+        { href: "/registry/publish", label: "Review and publish", icon: Send },
+      ],
+    },
+    {
+      label: "Share",
+      items: [
+        { href: "/registry/timetable", label: "Timetable", icon: CalendarDays },
+        { href: "/registry/exports", label: "Exports", icon: Download },
+        { href: "/registry/notifications", label: "Notifications", icon: Bell },
+      ],
+    },
+    {
+      label: "Manage",
+      items: [
+        { href: "/registry/members", label: "Members and access", icon: Users },
+        { href: "/registry/audit", label: "Audit log", icon: ScrollText },
+        { href: "/registry/settings", label: "Settings", icon: Settings },
+      ],
+    },
   ],
   lecturer: [
-    { href: "/lecturer", label: "Home", icon: Home },
-    { href: "/lecturer/timetable", label: "My Timetable", icon: CalendarDays },
-    { href: "/rooms", label: "By Location", icon: DoorOpen },
-    { href: "/lecturer/notifications", label: "Notifications", icon: Bell },
-    { href: "/lecturer/settings", label: "Settings", icon: Settings },
+    {
+      items: [
+        { href: "/lecturer", label: "Home", icon: Home },
+        { href: "/lecturer/timetable", label: "My timetable", icon: CalendarDays },
+        { href: "/lecturer/availability", label: "Availability", icon: CalendarCheck },
+        { href: "/rooms", label: "By location", icon: DoorOpen },
+        { href: "/lecturer/notifications", label: "Notifications", icon: Bell },
+        { href: "/lecturer/settings", label: "Settings", icon: Settings },
+      ],
+    },
   ],
   student: [
-    { href: "/student", label: "Home", icon: Home },
-    { href: "/student/timetable", label: "My Timetable", icon: CalendarDays },
-    { href: "/rooms", label: "By Location", icon: DoorOpen },
-    { href: "/student/notifications", label: "Notifications", icon: Bell },
-    { href: "/student/settings", label: "Settings", icon: Settings },
+    {
+      items: [
+        { href: "/student", label: "Home", icon: Home },
+        { href: "/student/timetable", label: "My timetable", icon: CalendarDays },
+        { href: "/rooms", label: "By location", icon: DoorOpen },
+        { href: "/student/notifications", label: "Notifications", icon: Bell },
+        { href: "/student/settings", label: "Settings", icon: Settings },
+      ],
+    },
   ],
   hod: [
-    { href: "/hod", label: "Department", icon: LayoutDashboard },
-    { href: "/hod/timetable", label: "Timetables", icon: CalendarDays },
-    { href: "/rooms", label: "By Location", icon: DoorOpen },
-    { href: "/hod/availability", label: "Availability", icon: CalendarCheck },
-    { href: "/hod/notifications", label: "Notifications", icon: Bell },
+    {
+      items: [
+        { href: "/hod", label: "Department", icon: LayoutDashboard },
+        { href: "/hod/timetable", label: "Timetables", icon: CalendarDays },
+        { href: "/rooms", label: "By location", icon: DoorOpen },
+        { href: "/hod/availability", label: "Availability", icon: CalendarCheck },
+        { href: "/hod/notifications", label: "Notifications", icon: Bell },
+      ],
+    },
   ],
   superadmin: [
-    { href: "/admin", label: "Institutions", icon: Building2 },
-    { href: "/admin/settings", label: "Platform Settings", icon: SlidersHorizontal },
-    { href: "/admin/audit", label: "Audit Log", icon: ScrollText },
+    {
+      items: [
+        { href: "/admin", label: "Institutions", icon: Building2 },
+        { href: "/admin/settings", label: "Platform settings", icon: SlidersHorizontal },
+        { href: "/admin/audit", label: "Audit log", icon: ScrollText },
+      ],
+    },
   ],
 };
 
-const SWITCHER: Record<Role, string> = {
+const PORTAL: Record<Role, string> = {
   registry: "Registry",
   lecturer: "Lecturer",
   student: "Student",
-  hod: "HOD",
-  superadmin: "Super Admin",
+  hod: "Head of department",
+  superadmin: "Platform admin",
 };
+
+function NavList({ role, active }: { role: Role; active: string }) {
+  return (
+    <>
+      {NAV[role].map((g, i) => (
+        <div key={g.label ?? i} className="mb-4">
+          {g.label && <p className="px-3 pb-1 text-[11px] font-semibold text-white/45">{g.label}</p>}
+          {g.items.map(({ href, label, icon: Icon }) => {
+            const on = href === active;
+            return (
+              <Link
+                key={href}
+                href={href}
+                aria-current={on ? "page" : undefined}
+                className={cn(
+                  "relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] transition-colors",
+                  on
+                    ? "bg-white/10 font-semibold text-white before:absolute before:inset-y-1.5 before:left-0 before:w-[3px] before:rounded-full before:bg-primary"
+                    : "text-white/70 hover:bg-white/5 hover:text-white",
+                )}
+              >
+                <Icon size={16} strokeWidth={2} aria-hidden />
+                {label}
+              </Link>
+            );
+          })}
+        </div>
+      ))}
+    </>
+  );
+}
+
+function SignOut() {
+  return (
+    <form action={signOut} className="border-t border-white/10 p-3">
+      <button type="submit" className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] text-white/70 hover:bg-white/10 hover:text-white">
+        <LogOut size={16} aria-hidden />
+        Sign out
+      </button>
+    </form>
+  );
+}
 
 export function Shell({
   role,
@@ -75,79 +157,56 @@ export function Shell({
 }) {
   return (
     <div className="flex min-h-dvh bg-page">
-      <aside className="fixed inset-y-0 left-0 hidden w-[230px] flex-col border-r border-white/5 bg-gradient-to-b from-sidebar to-[#0f1629] md:flex">
-        <div className="flex h-16 items-center px-5">
+      <aside className="on-dark fixed inset-y-0 left-0 hidden w-[232px] flex-col bg-sidebar md:flex">
+        <div className="flex h-14 items-center border-b border-white/10 px-5">
           <Logo dark />
         </div>
-        <p className="px-5 pb-2 text-[11px] font-medium uppercase tracking-wide text-white/40">
-          {SWITCHER[role]} Portal
-        </p>
-        <nav className="flex-1 overflow-y-auto px-3 py-1">
-          {NAV[role].map((n) => {
-            const Icon = n.icon;
-            const on = n.href === active || (active.startsWith(n.href + "/") && n.href !== "/rooms");
-            return (
-              <Link
-                key={n.href + n.label}
-                href={n.href}
-                aria-current={on ? "page" : undefined}
-                className={cn(
-                  "mb-1 flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors",
-                  on
-                    ? "bg-primary font-semibold text-white shadow-sm"
-                    : "font-normal text-white/70 hover:bg-white/10 hover:text-white"
-                )}
-              >
-                <Icon size={16} strokeWidth={2} aria-hidden />
-                {n.label}
-              </Link>
-            );
-          })}
+        <nav aria-label={`${PORTAL[role]} portal`} className="flex-1 overflow-y-auto px-3 pt-4">
+          <NavList role={role} active={active} />
         </nav>
-        <div className="border-t border-white/10 p-3">
-          <form action={signOut}>
-            <button type="submit" className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-white/80 hover:bg-white/10 hover:text-white">
-              <LogOut size={15} aria-hidden />
-              <span>Sign out</span>
-            </button>
-          </form>
-        </div>
+        <SignOut />
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col md:pl-[230px]">
-        <header className="sticky top-0 z-10 flex h-14 items-center justify-between gap-4 border-b border-cardline bg-page/90 px-4 backdrop-blur md:px-8">
+      <div className="flex min-w-0 flex-1 flex-col md:pl-[232px]">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b border-cardline bg-card px-4 md:px-8">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="md:hidden"><Logo /></div>
-            {title ? <div className="truncate text-sm font-medium text-heading">{title}</div> : <div className="hidden text-sm text-muted md:block">Wakati Timetabling</div>}
+            <details className="group md:hidden">
+              <summary aria-label="Menu" className="grid h-9 w-9 list-none place-items-center rounded-lg border border-rule text-heading [&::-webkit-details-marker]:hidden">
+                <Menu size={18} aria-hidden />
+              </summary>
+              <div className="on-dark fixed inset-x-0 bottom-0 top-14 flex flex-col overflow-y-auto bg-sidebar">
+                <nav aria-label="Menu" className="flex-1 px-3 pt-4">
+                  <NavList role={role} active={active} />
+                </nav>
+                <SignOut />
+              </div>
+            </details>
+            <p className="truncate text-[13px] font-semibold text-heading">
+              {title ?? `${PORTAL[role]} portal`}
+            </p>
           </div>
-          <div className="flex items-center gap-3">
-            <Link href="/rooms" className="hidden items-center gap-1.5 rounded-lg border border-cardline bg-card px-2.5 py-1.5 text-[13px] text-body hover:text-heading sm:inline-flex">
-              <Search size={14} /> Find class/location
+          {role !== "superadmin" && (
+            <Link href="/rooms" className="flex shrink-0 items-center gap-1.5 rounded-lg border border-cardline px-2.5 py-1.5 text-[13px] text-body hover:text-heading">
+              <Search size={14} aria-hidden /> Find a class or room
             </Link>
-            <span aria-label="Account" className="grid h-8 w-8 place-items-center rounded-full bg-primary text-xs font-semibold text-white">
-              W
-            </span>
-          </div>
+          )}
         </header>
-        <main className="flex-1 px-4 py-5 md:px-8 md:py-6">{children}</main>
-        <nav aria-label="Mobile" className="sticky bottom-0 flex border-t border-cardline bg-card pb-[env(safe-area-inset-bottom,0px)] md:hidden">
-          {NAV[role].slice(0, 5).map((n) => {
-            const Icon = n.icon;
-            const on = n.href === active;
-            return (
+        <main className="flex-1 px-4 py-5 md:px-8 md:py-7">{children}</main>
+        {/* Students and lecturers mostly check on phones, so their main pages stay one tap away. */}
+        {(role === "student" || role === "lecturer" || role === "hod") && (
+          <nav aria-label="Quick links" className="sticky bottom-0 z-10 flex border-t border-cardline bg-card pb-[env(safe-area-inset-bottom,0px)] md:hidden">
+            {NAV[role][0].items.slice(0, 5).map(({ href, label, icon: Icon }) => (
               <Link
-                key={n.href + n.label}
-                href={n.href}
-                className={cn(
-                  "flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px]",
-                  on ? "font-semibold text-primary" : "text-muted"
-                )}
+                key={href}
+                href={href}
+                aria-current={href === active ? "page" : undefined}
+                className={cn("flex flex-1 flex-col items-center gap-0.5 px-1 py-2 text-[11px]", href === active ? "font-semibold text-primary" : "text-muted")}
               >
-                <Icon size={18} strokeWidth={2} />
-                {n.label.split(" ")[0]}
+                <Icon size={18} aria-hidden />
+                <span className="max-w-full truncate">{label}</span>
               </Link>
-            );
-          })}
-        </nav>
+            ))}
+          </nav>
+        )}
       </div>
     </div>
   );

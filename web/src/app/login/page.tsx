@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Eye, EyeOff, Lock, Mail } from "lucide-react";
 import { Logo } from "@/components/brand";
+import { AuthAside } from "@/components/auth-aside";
 import { inputWithIconCls, btnPrimaryCls } from "@/components/ui";
 import { signIn } from "@/app/actions/auth";
 
@@ -87,18 +88,7 @@ export default function Login() {
           </div>
         </div>
       </div>
-      <div className="relative hidden overflow-hidden bg-gradient-to-br from-sidebar via-[#1a2440] to-primary/80 md:block" aria-hidden>
-        <div className="absolute inset-0 opacity-20" style={{backgroundImage:"radial-gradient(circle at 20% 20%, #fff 0, transparent 25%), radial-gradient(circle at 80% 30%, #fff 0, transparent 20%), radial-gradient(circle at 40% 80%, #fff 0, transparent 30%)"}} />
-        <div className="absolute inset-x-10 bottom-12 rounded-2xl border border-white/15 bg-white/10 p-6 text-white backdrop-blur-sm">
-          <div className="text-lg font-bold">Wakati Timetabling</div>
-          <p className="mt-1 text-sm text-white/80">View your timetable by course, level, cohort, or location. Search what class is happening where and when.</p>
-          <ul className="mt-3 space-y-1.5 text-sm text-white/85">
-            <li>• Registry: generate timetables & access codes</li>
-            <li>• HOD/Lecturers: department and teaching views</li>
-            <li>• Students: level, course, cohort & room views</li>
-          </ul>
-        </div>
-      </div>
+      <AuthAside title="Your week, as published." body="Sign in to see your classes, or to run the timetable if you work in the Registry." />
     </div>
   );
 }
